@@ -348,7 +348,7 @@ def populate_items(voucher):
     manual_entries = frappe.get_all('Manual Payroll Entry', filters={
         'employee': employee,
         'date': ['between', [date_from, date_to]]
-    }, fields=['date', 'type', 'description', 'amount'])
+    }, fields=['date', 'type', 'description', 'amount'], ignore_permissions=True)
     
     
     manual_basic_pay = 0
@@ -623,11 +623,12 @@ def fetch_official_business(employee, date):
                 'docstatus': 1
             }, 
             fields=['name', 'number_of_days', 'total_additional_costs'],
-            limit=1
+            limit=1,
+            ignore_permissions=True
         )
         
         if ob_records:
-            return frappe.get_doc('Official Business', ob_records[0]['name'])
+            return frappe.get_doc('Official Business', ob_records[0]['name'], ignore_permissions=True)
         return None
     except Exception as err:
         frappe.msgprint(f"Error fetching Official Business: {err}", title="Error")
@@ -723,9 +724,10 @@ def fetch_leave(employee, date):
             filters={"employee": employee, "date": date, "docstatus": 1},
             fields=["name", "number_of_days"],
             limit=1,
+            ignore_permissions=True,
         )
         if leave_rows:
-            return frappe.get_doc("Leave", leave_rows[0]["name"])
+            return frappe.get_doc("Leave", leave_rows[0]["name"], ignore_permissions=True)
         return None
     except Exception as err:
         frappe.msgprint(f"Error fetching Leave: {err}", title="Error")
@@ -808,6 +810,7 @@ def fetch_cash_advance(employee, date, voucher=None):
             "Cash Advance",
             filters={"employee": employee},
             fields=["name"],
+            ignore_permissions=True,
         )
 
         total_cash_advance = 0
@@ -818,6 +821,7 @@ def fetch_cash_advance(employee, date, voucher=None):
                 "Cash Advance Liquidation",
                 filters={"parent": doc.name, "date": date},
                 fields=["amount"],
+                ignore_permissions=True,
             )
 
             for liquidation in liquidations:
@@ -1233,7 +1237,7 @@ def get_cash_advance_summary(employee, date_from, date_to):
 
 def fetch_incentive(branch, net_sales):
     try:
-        incentives = frappe.db.get_list('Incentive Scheme', filters={ 'branch': branch, 'amount_from': ['<=', net_sales], 'amount_to': ['>=', net_sales]}, fields=['incentive'], limit=1)
+        incentives = frappe.db.get_list('Incentive Scheme', filters={ 'branch': branch, 'amount_from': ['<=', net_sales], 'amount_to': ['>=', net_sales]}, fields=['incentive'], limit=1, ignore_permissions=True)
         return flt(incentives[0]['incentive']) if incentives and incentives[0]['incentive'] else 0
     except Exception as err:
         frappe.msgprint(f"Error fetching incentive: {err}", title="Error")
@@ -1241,7 +1245,7 @@ def fetch_incentive(branch, net_sales):
 
 def fetch_manual_attendance_time(employee, date, type, branch):
     try:
-        response = frappe.db.get_list('Manual Attendance', filters={'employee': employee, 'date': date, 'type': type, 'docstatus':1}, fields=['time', 'branch'], limit=1)
+        response = frappe.db.get_list('Manual Attendance', filters={'employee': employee, 'date': date, 'type': type, 'docstatus':1}, fields=['time', 'branch'], limit=1, ignore_permissions=True)
         return {'time': response[0]['time'], 'branch': response[0]['branch']} if response else {'time': None, 'branch': None}
     except Exception as err:
         frappe.msgprint(f"Error fetching manual attendance time for {type}: {err}", title="Error")

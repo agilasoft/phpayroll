@@ -35,6 +35,7 @@ def overtime_hours(employee, date):
 		"Overtime",
 		filters={"employee": employee, "date": date, "docstatus": 1},
 		fields=["hours"],
+		ignore_permissions=True,
 	)
 	return flt(sum(flt(row.hours) for row in rows))
 
@@ -55,6 +56,7 @@ def incentive_for(branch, net_sales):
 		},
 		fields=["incentive"],
 		limit=1,
+		ignore_permissions=True,
 	)
 	return flt(rows[0].incentive) if rows else 0
 
@@ -67,6 +69,7 @@ def cash_count_sales(branch, date):
 			"Cash Count",
 			filters={"branch": branch, "date": date},
 			fields=["net_sales"],
+			ignore_permissions=True,
 		)
 		return flt(sum(flt(row.net_sales) for row in rows))
 	except Exception:
@@ -80,9 +83,10 @@ def official_business(employee, date):
 			filters={"employee": employee, "date": date, "docstatus": 1},
 			fields=["name", "number_of_days", "total_additional_costs"],
 			limit=1,
+			ignore_permissions=True,
 		)
 		if rows:
-			return frappe.get_doc("Official Business", rows[0].name)
+			return frappe.get_doc("Official Business", rows[0].name, ignore_permissions=True)
 	return attendance_request_as_ob(employee, date)
 
 
@@ -112,6 +116,7 @@ def attendance_request_as_ob(employee, date):
 		},
 		fields=["name", "half_day", "half_day_date", "include_holidays", "reason"],
 		limit=1,
+		ignore_permissions=True,
 	)
 	if not rows:
 		return None
@@ -157,6 +162,7 @@ def manual_attendance_time(employee, date, attendance_type, branch=None):
 		},
 		fields=["time", "branch"],
 		limit=1,
+		ignore_permissions=True,
 	)
 	if not rows:
 		return {"time": None, "branch": None}
@@ -165,12 +171,13 @@ def manual_attendance_time(employee, date, attendance_type, branch=None):
 
 def cash_advance_for_date(employee, date, bucket=None):
 	total = 0
-	parents = frappe.get_all("Cash Advance", filters={"employee": employee}, pluck="name")
+	parents = frappe.get_all("Cash Advance", filters={"employee": employee}, pluck="name", ignore_permissions=True)
 	for name in parents:
 		liquidations = frappe.get_all(
 			"Cash Advance Liquidation",
 			filters={"parent": name, "date": date},
 			fields=["amount"],
+			ignore_permissions=True,
 		)
 		for row in liquidations:
 			amount = flt(row.amount)
@@ -287,6 +294,7 @@ def apply_manual_entries(employee, date_from, date_to, bucket):
 		"Manual Payroll Entry",
 		filters={"employee": employee, "date": ["between", [date_from, date_to]]},
 		fields=["date", "type", "amount"],
+		ignore_permissions=True,
 	)
 	for entry in manual:
 		amount = flt(entry.amount)
