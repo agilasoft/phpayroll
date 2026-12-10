@@ -44,6 +44,14 @@ doc_events = {
 	},
 }
 
+has_permission = {
+	"Official Business": "phpayroll.ph_payroll.doctype.official_business.official_business.has_permission",
+}
+
+permission_query_conditions = {
+	"Official Business": "phpayroll.ph_payroll.doctype.official_business.official_business.get_permission_query_conditions",
+}
+
 scheduler_events = {
 	"monthly": [
 		"phpayroll.tasks.grant_scheduled_leave_accrual",
