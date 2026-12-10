@@ -87,6 +87,9 @@ def export_bir_2316_summary_csv(year, branch=None):
 @frappe.whitelist()
 def export_alphalist_csv(year, branch=None):
 	"""Minimal alphalist-style export: same as 2316 summary with BIR-oriented column headers."""
+	from phpayroll.ph_payroll.statutory_reports.aggregator import check_identifier_access
+
+	check_identifier_access()
 	year = int(year)
 	branch_clause = ""
 	params = {"y": year}

@@ -8,9 +8,20 @@ from __future__ import annotations
 from calendar import monthrange
 
 import frappe
+from frappe import _
 from frappe.utils import flt, getdate
 
 from phpayroll.ph_payroll.doctype.ph_payroll_settings.ph_payroll_settings import get_employer_profile
+
+IDENTIFIER_FIELDS = ("tin", "sss_no", "phic_no", "hdmf_no")
+
+
+def check_identifier_access():
+	"""Statutory exports read Employee identifiers with get_all, which skips field-level permissions."""
+	meta = frappe.get_meta("Employee")
+	levels = {meta.get_field(f).permlevel for f in IDENTIFIER_FIELDS if meta.has_field(f)}
+	if not frappe.has_permission("Employee", "read") or not levels.issubset(meta.get_permlevel_access("read")):
+		frappe.throw(_("Not permitted to read employee payroll identifiers."), frappe.PermissionError)
 
 
 def _period_bounds(year, month=None):
@@ -119,6 +130,7 @@ def _add_voucher(totals, voucher):
 
 
 def aggregate_employees(company, year, month=None, branch=None):
+	check_identifier_access()
 	start, end = _period_bounds(year, month)
 	emp_filters = {"company": company}
 	if branch:
