@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt, getdate, add_days, get_datetime, time_diff_in_hours
+from phpayroll.ph_payroll.doctype.cash_advance.cash_advance import assert_can_access_employee
 
 RUN_TYPE_REGULAR = "Regular"
 RUN_TYPE_13TH = "13th Month"
@@ -1006,6 +1007,7 @@ def test_fetch_cash_advance_with_deductions(employee, date):
     """
     Test the modified fetch_cash_advance function with deductions
     """
+    assert_can_access_employee(employee)
     try:
         # Create a test voucher
         voucher = frappe.new_doc('Payroll Voucher')
@@ -1126,7 +1128,9 @@ def test_populate_deductions(voucher_name):
     """
     try:
         voucher = frappe.get_doc('Payroll Voucher', voucher_name)
+        voucher.check_permission("write")
         employee = voucher.employee
+        assert_can_access_employee(employee)
         date_from = voucher.date_from
         date_to = voucher.date_to
         
