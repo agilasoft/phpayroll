@@ -58,6 +58,7 @@ def _assert_legacy_for_branch(branch):
 
 @frappe.whitelist()
 def run_payroll(date_from, date_to, branch, dry_run=False):
+	frappe.has_permission("Payroll Voucher", "write", throw=True)
 	dry_run = cint(dry_run)
 	_assert_legacy_for_branch(branch)
 	if dry_run:
@@ -88,6 +89,7 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 @frappe.whitelist()
 def preview_payroll(date_from, date_to, branch):
 	"""Compute payroll in memory per active employee; does not insert or update vouchers."""
+	frappe.has_permission("Payroll Voucher", "read", throw=True)
 	_assert_legacy_for_branch(branch)
 	frappe.flags.ignore_payroll_period_lock = True
 	try:
@@ -125,6 +127,7 @@ def preview_payroll(date_from, date_to, branch):
 @frappe.whitelist()
 def recompute_payroll_voucher(voucher_name):
     voucher = frappe.get_doc("Payroll Voucher", voucher_name)
+    voucher.check_permission("write")
     if voucher.run_type == RUN_TYPE_13TH:
         populate_13th_month_voucher(voucher)
     else:
@@ -141,6 +144,7 @@ def recompute_payroll_voucher(voucher_name):
 def run_13th_month(date_from, date_to, branch):
     from phpayroll.ph_payroll.doctype.payroll_settings.payroll_settings import get_defaults_for_13th_month
 
+    frappe.has_permission("Payroll Voucher", "write", throw=True)
     _assert_legacy_for_branch(branch)
     enabled, _include_special, _codes = get_defaults_for_13th_month()
     if not enabled:
@@ -1001,7 +1005,6 @@ def populate_all_cash_advance_deductions(voucher, employee, date_from, date_to):
     except Exception as err:
         frappe.msgprint(f"Error populating all cash advance deductions: {err}", title="Error")
 
-@frappe.whitelist()
 def test_fetch_cash_advance_with_deductions(employee, date):
     """
     Test the modified fetch_cash_advance function with deductions
@@ -1035,7 +1038,6 @@ def test_fetch_cash_advance_with_deductions(employee, date):
         frappe.msgprint(f"Error in test: {err}", title="Test Error")
         return {'success': False, 'error': str(err)}
 
-@frappe.whitelist()
 def test_specific_cash_advance():
     """
     Test the specific cash advance mentioned in the debug output
@@ -1092,7 +1094,6 @@ def test_specific_cash_advance():
         frappe.msgprint(f"Error in test: {err}", title="Test Error")
         return {'error': str(err)}
 
-@frappe.whitelist()
 def debug_cash_advance_liquidations(cash_advance_name):
     """
     Debug function to check liquidations for a specific cash advance
@@ -1119,7 +1120,6 @@ def debug_cash_advance_liquidations(cash_advance_name):
         frappe.msgprint(f"Error debugging liquidations: {err}", title="Error")
         return {'error': str(err)}
 
-@frappe.whitelist()
 def test_populate_deductions(voucher_name):
     """
     Test function to manually populate deductions for a specific voucher
@@ -1154,7 +1154,6 @@ def test_populate_deductions(voucher_name):
         frappe.msgprint(f"Error in test: {err}", title="Test Error")
         return {'success': False, 'error': str(err)}
 
-@frappe.whitelist()
 def test_cash_advance_data(employee=None):
     """
     Test function to check if there are cash advances and liquidations in the system
