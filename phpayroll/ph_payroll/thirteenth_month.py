@@ -39,12 +39,13 @@ def generate_thirteenth_month(year, company, branch=None, payroll_date=None):
 		frappe.throw(_("Additional Salary is not available. Install Frappe HR (hrms)."))
 	year = int(year)
 	payroll_date = payroll_date or f"{year}-12-24"
+	_check_create_and_submit(frappe.new_doc("Additional Salary", company=company))
 	settings = PHPayrollSettings.get_settings(company)
 	cap = flt(settings.thirteenth_month_cap) if settings else THIRTEENTH_MONTH_CAP
 	filters = {"status": "Active", "company": company}
 	if branch:
 		filters["reporting_branch"] = branch
-	created = []
+	pending = []
 	for emp in frappe.get_all("Employee", filters=filters, pluck="name"):
 		amount = flt(year_basic_pay(emp, year) / 12.0, 2)
 		if amount <= 0:
@@ -67,10 +68,18 @@ def generate_thirteenth_month(year, company, branch=None, payroll_date=None):
 		doc.amount = amount
 		doc.payroll_date = payroll_date
 		doc.overwrite_salary_structure_amount = 1
-		doc.insert(ignore_permissions=True)
-		try:
-			doc.submit()
-		except Exception:
-			pass
-		created.append({"employee": emp, "amount": amount, "name": doc.name})
+		_check_create_and_submit(doc)
+		pending.append(doc)
+
+	# Every record is authorized before any is written, so a refusal leaves nothing behind.
+	created = []
+	for doc in pending:
+		doc.insert()
+		doc.submit()
+		created.append({"employee": doc.employee, "amount": doc.amount, "name": doc.name})
 	return {"created": created, "count": len(created), "cap": cap}
+
+
+def _check_create_and_submit(doc):
+	doc.check_permission("create")
+	doc.check_permission("submit")
