@@ -177,6 +177,7 @@ def get_2316_context(filters) -> dict:
 
 	employee = filters.get("employee")
 	year = int(filters.get("year"))
+	frappe.has_permission("Employee", "read", doc=employee, throw=True)
 	company = filters.get("company") or frappe.db.get_value("Employee", employee, "company")
 	data = aggregate_employees(company, year, branch=filters.get("branch"))
 	row = next((e for e in data["employees"] if e.employee == employee or e.name == employee), None)

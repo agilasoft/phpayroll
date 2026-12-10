@@ -14,6 +14,7 @@ from frappe.utils import flt
 @frappe.whitelist()
 def export_bir_2316_summary_csv(year, branch=None):
 	"""Per-employee annual totals from submitted Regular/Special vouchers (CSV scaffold for 2316)."""
+	frappe.only_for(("System Manager", "HR Manager", "HR User"))
 	year = int(year)
 	branch_clause = ""
 	params = {"y": year}
@@ -87,6 +88,7 @@ def export_bir_2316_summary_csv(year, branch=None):
 @frappe.whitelist()
 def export_alphalist_csv(year, branch=None):
 	"""Minimal alphalist-style export: same as 2316 summary with BIR-oriented column headers."""
+	frappe.only_for(("System Manager", "HR Manager", "HR User"))
 	year = int(year)
 	branch_clause = ""
 	params = {"y": year}

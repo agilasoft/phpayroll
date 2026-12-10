@@ -4,6 +4,7 @@
 import frappe
 
 from phpayroll.ph_payroll.statutory_reports.files.bir_dat import bir_1601c_dat
+from phpayroll.ph_payroll.statutory_reports.permissions import require_statutory_report_role
 from phpayroll.ph_payroll.statutory_reports.report_utils import data_col, money_col, parse_filters, run_aggregate
 
 
@@ -23,6 +24,7 @@ def execute(filters=None):
 
 @frappe.whitelist()
 def export_to_dat(filters):
+	require_statutory_report_role()
 	filters = parse_filters(filters)
 	data = run_aggregate(filters, month_required=True)
 	return bir_1601c_dat(data["employer"], data["employees"], data["period_start"], data["period_end"])

@@ -11,6 +11,7 @@ import frappe
 from frappe.utils import flt, getdate
 
 from phpayroll.ph_payroll.doctype.ph_payroll_settings.ph_payroll_settings import get_employer_profile
+from phpayroll.ph_payroll.statutory_reports.permissions import require_statutory_report_role
 
 
 def _period_bounds(year, month=None):
@@ -119,11 +120,19 @@ def _add_voucher(totals, voucher):
 
 
 def aggregate_employees(company, year, month=None, branch=None):
+	require_statutory_report_role()
 	start, end = _period_bounds(year, month)
 	emp_filters = {"company": company}
 	if branch:
 		emp_filters["reporting_branch"] = branch
-	employees = frappe.get_all("Employee", filters=emp_filters, fields=_employee_fields())
+	# get_list applies the user's Employee permissions (including user
+	# permissions on Company); slips and vouchers are then limited to these rows.
+	employees = frappe.get_list(
+		"Employee",
+		filters=emp_filters,
+		fields=_employee_fields(),
+		limit_page_length=0,
+	)
 	emp_names = [emp.name for emp in employees]
 	has_salary_slip = bool(emp_names) and frappe.db.exists("DocType", "Salary Slip")
 	has_payroll_voucher = bool(emp_names) and frappe.db.exists("DocType", "Payroll Voucher")

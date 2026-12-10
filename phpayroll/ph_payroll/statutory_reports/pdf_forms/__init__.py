@@ -16,6 +16,8 @@ import tempfile
 import frappe
 from frappe import _
 
+from phpayroll.ph_payroll.statutory_reports.permissions import require_statutory_report_role
+
 CATALOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "catalog.json")
 
 PRINTABLE_FORMS = {
@@ -293,6 +295,7 @@ def _parse_filters(filters):
 
 @frappe.whitelist()
 def export_printable_form(filters, form, fields_only=0, field_overrides=None):
+	require_statutory_report_role()
 	filters = _parse_filters(filters)
 	form = _normalize_form(form)
 	overrides = field_overrides or {}
@@ -333,6 +336,7 @@ def export_printable_form(filters, form, fields_only=0, field_overrides=None):
 
 @frappe.whitelist()
 def export_2316(filters, fields_only=0, field_overrides=None):
+	require_statutory_report_role()
 	filters = _parse_filters(filters)
 	if not filters.get("employee") or not filters.get("year"):
 		frappe.throw(_("Employee and Year are required for BIR 2316."))
