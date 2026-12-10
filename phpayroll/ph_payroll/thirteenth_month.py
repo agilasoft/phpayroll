@@ -37,6 +37,7 @@ def generate_thirteenth_month(year, company, branch=None, payroll_date=None):
 	"""Create Additional Salary (13th Month) = year basic / 12 for Active employees."""
 	if not frappe.db.exists("DocType", "Additional Salary"):
 		frappe.throw(_("Additional Salary is not available. Install Frappe HR (hrms)."))
+	frappe.has_permission("Additional Salary", "create", throw=True)
 	year = int(year)
 	payroll_date = payroll_date or f"{year}-12-24"
 	settings = PHPayrollSettings.get_settings(company)
@@ -45,7 +46,7 @@ def generate_thirteenth_month(year, company, branch=None, payroll_date=None):
 	if branch:
 		filters["reporting_branch"] = branch
 	created = []
-	for emp in frappe.get_all("Employee", filters=filters, pluck="name"):
+	for emp in frappe.get_list("Employee", filters=filters, pluck="name", limit_page_length=0):
 		amount = flt(year_basic_pay(emp, year) / 12.0, 2)
 		if amount <= 0:
 			continue
@@ -67,7 +68,7 @@ def generate_thirteenth_month(year, company, branch=None, payroll_date=None):
 		doc.amount = amount
 		doc.payroll_date = payroll_date
 		doc.overwrite_salary_structure_amount = 1
-		doc.insert(ignore_permissions=True)
+		doc.insert()
 		try:
 			doc.submit()
 		except Exception:

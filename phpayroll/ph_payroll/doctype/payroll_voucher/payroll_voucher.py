@@ -56,8 +56,23 @@ def _assert_legacy_for_branch(branch):
 		assert_legacy_payroll(frappe.db.get_value("Employee", employee, "company"))
 
 
+def _require_payroll_run_permission():
+	frappe.has_permission("Payroll Voucher", "create", throw=True)
+
+
+def _readable_active_employees(branch):
+	"""Active employees at the branch that the session user may read (role and User Permission)."""
+	return frappe.get_list(
+		"Employee",
+		filters={"status": "Active", "reporting_branch": branch},
+		pluck="name",
+		limit_page_length=0,
+	)
+
+
 @frappe.whitelist()
 def run_payroll(date_from, date_to, branch, dry_run=False):
+	_require_payroll_run_permission()
 	dry_run = cint(dry_run)
 	_assert_legacy_for_branch(branch)
 	if dry_run:
@@ -69,13 +84,12 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 	)
 	payroll_vouchers = []
 
-	employees = frappe.get_all("Employee", filters={"status": "Active", "reporting_branch": branch})
-	for employee in employees:
-		voucher = get_or_create_payroll_voucher(employee.name, date_from, date_to, branch, RUN_TYPE_REGULAR)
+	for employee in _readable_active_employees(branch):
+		voucher = get_or_create_payroll_voucher(employee, date_from, date_to, branch, RUN_TYPE_REGULAR)
 
 		if voucher:
 			populate_items(voucher)
-			voucher.save(ignore_permissions=True)
+			voucher.save()
 			payroll_vouchers.append(voucher.name)
 
 	frappe.msgprint(
@@ -88,15 +102,15 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 @frappe.whitelist()
 def preview_payroll(date_from, date_to, branch):
 	"""Compute payroll in memory per active employee; does not insert or update vouchers."""
+	_require_payroll_run_permission()
 	_assert_legacy_for_branch(branch)
 	frappe.flags.ignore_payroll_period_lock = True
 	try:
 		out = []
-		employees = frappe.get_all("Employee", filters={"status": "Active", "reporting_branch": branch})
-		for row in employees:
-			emp_doc = frappe.get_cached_doc("Employee", row.name)
+		for employee in _readable_active_employees(branch):
+			emp_doc = frappe.get_cached_doc("Employee", employee)
 			v = frappe.new_doc("Payroll Voucher")
-			v.employee = row.name
+			v.employee = employee
 			v.employee_name = emp_doc.employee_name
 			v.date_from = date_from
 			v.date_to = date_to
@@ -125,11 +139,12 @@ def preview_payroll(date_from, date_to, branch):
 @frappe.whitelist()
 def recompute_payroll_voucher(voucher_name):
     voucher = frappe.get_doc("Payroll Voucher", voucher_name)
+    voucher.check_permission("write")
     if voucher.run_type == RUN_TYPE_13TH:
         populate_13th_month_voucher(voucher)
     else:
         populate_items(voucher)
-    voucher.save(ignore_permissions=True)
+    voucher.save()
     frappe.msgprint(
         _("Payroll voucher recomputed successfully. Voucher updated: {0}").format(voucher.name),
         title=_("Payroll Recompute Complete"),
@@ -141,6 +156,7 @@ def recompute_payroll_voucher(voucher_name):
 def run_13th_month(date_from, date_to, branch):
     from phpayroll.ph_payroll.doctype.payroll_settings.payroll_settings import get_defaults_for_13th_month
 
+    _require_payroll_run_permission()
     _assert_legacy_for_branch(branch)
     enabled, _include_special, _codes = get_defaults_for_13th_month()
     if not enabled:
@@ -151,12 +167,11 @@ def run_13th_month(date_from, date_to, branch):
         title=_("13th Month Run Start"),
     )
     payroll_vouchers = []
-    employees = frappe.get_all("Employee", filters={"status": "Active", "reporting_branch": branch})
-    for employee in employees:
-        voucher = get_or_create_payroll_voucher(employee.name, date_from, date_to, branch, RUN_TYPE_13TH)
+    for employee in _readable_active_employees(branch):
+        voucher = get_or_create_payroll_voucher(employee, date_from, date_to, branch, RUN_TYPE_13TH)
         if voucher:
             populate_13th_month_voucher(voucher)
-            voucher.save(ignore_permissions=True)
+            voucher.save()
             payroll_vouchers.append(voucher.name)
 
     frappe.msgprint(
@@ -210,7 +225,7 @@ def get_or_create_payroll_voucher(employee, date_from, date_to, branch, run_type
     voucher.date_to = date_to
     voucher.branch = branch
     voucher.run_type = run_type
-    voucher.save(ignore_permissions=True)
+    voucher.insert()
     frappe.msgprint(
         _("Created new Payroll Voucher: {0} for Employee: {1}").format(voucher.name, employee),
         title=_("Payroll Voucher Creation"),
@@ -1124,8 +1139,9 @@ def test_populate_deductions(voucher_name):
     """
     Test function to manually populate deductions for a specific voucher
     """
+    voucher = frappe.get_doc('Payroll Voucher', voucher_name)
+    voucher.check_permission("write")
     try:
-        voucher = frappe.get_doc('Payroll Voucher', voucher_name)
         employee = voucher.employee
         date_from = voucher.date_from
         date_to = voucher.date_to
@@ -1140,7 +1156,7 @@ def test_populate_deductions(voucher_name):
         populate_all_cash_advance_deductions(voucher, employee, date_from, date_to)
         
         # Save the voucher
-        voucher.save(ignore_permissions=True)
+        voucher.save()
         
         frappe.msgprint(f"Test completed. Deductions count: {len(voucher.deductions)}", title="Test Results")
         
