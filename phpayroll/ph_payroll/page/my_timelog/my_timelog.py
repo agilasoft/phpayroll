@@ -101,11 +101,27 @@ def get_calendar_data(start_date, end_date):
 		frappe.log_error(f"Error in get_calendar_data: {str(e)}")
 		return []
 
+TIMELOG_REVIEWER_ROLES = ('System Manager', 'Payroll Staff')
+
+
+def _count_permitted_entries(doctype, employee, start_date, end_date):
+	# frappe.db.count bypasses DocType permissions; get_list enforces them for the session user.
+	return len(frappe.get_list(
+		doctype,
+		filters={
+			'employee': employee,
+			'date': ['between', [start_date, end_date]]
+		},
+		pluck='name',
+		ignore_permissions=False
+	))
+
+
 @frappe.whitelist()
 def get_employee_timelog_summary(employee=None, start_date=None, end_date=None):
 	"""Get summary of employee timelog for a date range"""
 	try:
-		if not employee:
+		if not employee or set(TIMELOG_REVIEWER_ROLES).isdisjoint(frappe.get_roles()):
 			employee = frappe.session.user
 		
 		if not start_date:
@@ -113,17 +129,8 @@ def get_employee_timelog_summary(employee=None, start_date=None, end_date=None):
 		if not end_date:
 			end_date = datetime.now().strftime('%Y-%m-%d')
 		
-		# Get time in count
-		time_in_count = frappe.db.count('Time In', {
-			'employee': employee,
-			'date': ['between', [start_date, end_date]]
-		})
-		
-		# Get time out count
-		time_out_count = frappe.db.count('Time Out', {
-			'employee': employee,
-			'date': ['between', [start_date, end_date]]
-		})
+		time_in_count = _count_permitted_entries('Time In', employee, start_date, end_date)
+		time_out_count = _count_permitted_entries('Time Out', employee, start_date, end_date)
 		
 		# Get total hours worked
 		calendar_data = get_calendar_data(start_date, end_date)
