@@ -8,6 +8,7 @@ These tests do not open a Frappe site and do not write payroll documents.
 
 from __future__ import unicode_literals
 
+import configparser
 import json
 import tempfile
 import unittest
@@ -466,6 +467,27 @@ class TestMigrationClassification(unittest.TestCase):
 
 
 class TestOwnershipCheck(unittest.TestCase):
+	def test_patches_txt_keeps_section_headers_out_of_the_patch_list(self):
+		# Frappe v16 parses patches.txt with ConfigParser. A file that starts
+		# with a patch name raises MissingSectionHeaderError. Migrate then
+		# runs every line, including the literal "[post_model_sync]", and
+		# fails with App [post_model_sync] is not installed.
+		patches_file = Path(__file__).resolve().parents[1] / "patches.txt"
+		parser = configparser.ConfigParser(allow_no_value=True, delimiters="\n")
+		parser.optionxform = str
+		parsed = parser.read(patches_file)
+		self.assertTrue(parsed)
+		self.assertEqual(parser.sections(), ["pre_model_sync", "post_model_sync"])
+		pre = list(parser["pre_model_sync"])
+		post = list(parser["post_model_sync"])
+		for header in ("[pre_model_sync]", "[post_model_sync]"):
+			self.assertNotIn(header, pre)
+			self.assertNotIn(header, post)
+		self.assertEqual(post, ["phpayroll.patches.claim_canonical_payroll_schema"])
+		self.assertIn("phpayroll.patches.set_payroll_voucher_run_type_default", pre)
+		self.assertIn("phpayroll.patches.backfill_payroll_holiday_rates", pre)
+		self.assertNotIn("phpayroll.patches.claim_canonical_payroll_schema", pre)
+
 	def test_detector_flags_a_duplicate_doctype(self):
 		with tempfile.TemporaryDirectory() as directory:
 			root = Path(directory)
