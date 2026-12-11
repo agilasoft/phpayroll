@@ -806,9 +806,11 @@ def fetch_cash_advance(employee, date, voucher=None):
     try:
         # Use get_all (not get_list): payroll must see liquidations even when the current user
         # cannot read Cash Advance via role permissions (e.g. HR running another employee's payroll).
+        # Only submitted advances and positive amounts may reduce pay: drafts are editable by
+        # Employee Self Service, and a negative amount would raise net pay.
         parent_docs = frappe.get_all(
             "Cash Advance",
-            filters={"employee": employee},
+            filters={"employee": employee, "docstatus": 1},
             fields=["name"],
             ignore_permissions=True,
         )
@@ -819,16 +821,23 @@ def fetch_cash_advance(employee, date, voucher=None):
         for doc in parent_docs:
             liquidations = frappe.get_all(
                 "Cash Advance Liquidation",
-                filters={"parent": doc.name, "date": date},
+                filters={
+                    "parent": doc.name,
+                    "parenttype": "Cash Advance",
+                    "docstatus": 1,
+                    "date": date,
+                },
                 fields=["amount"],
                 ignore_permissions=True,
             )
 
             for liquidation in liquidations:
+                if flt(liquidation.amount) <= 0:
+                    continue
                 total_cash_advance += flt(liquidation.amount)
 
                 # If voucher is provided, add to deductions table
-                if voucher and flt(liquidation.amount) > 0:
+                if voucher:
                     ca_info = frappe.db.get_value(
                         "Cash Advance",
                         doc.name,
