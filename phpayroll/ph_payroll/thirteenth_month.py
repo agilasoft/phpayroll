@@ -23,9 +23,21 @@ def year_basic_pay(employee, year):
 		):
 			total += flt(slip.total_basic_pay)
 	if not total and frappe.db.exists("DocType", "Payroll Voucher"):
+		filters = {
+			"employee": employee,
+			"docstatus": 1,
+			"date_from": ["between", [start, end]],
+		}
+		or_filters = None
+		if frappe.db.has_column("Payroll Voucher", "run_type"):
+			or_filters = [
+				["run_type", "in", ["Regular", "Special"]],
+				["run_type", "is", "not set"],
+			]
 		for voucher in frappe.get_all(
 			"Payroll Voucher",
-			filters={"employee": employee, "date_from": ["between", [start, end]]},
+			filters=filters,
+			or_filters=or_filters,
 			fields=["total_basic_pay"],
 		):
 			total += flt(voucher.total_basic_pay)

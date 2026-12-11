@@ -1,0 +1,10 @@
+{
+ "doctype": "Print Format",
+ "name": "PH Payroll Voucher",
+ "module": "PH Payroll",
+ "doc_type": "Payroll Voucher",
+ "standard": "Yes",
+ "print_format_type": "Jinja",
+ "disabled": 0,
+ "html": "<div class=\"payroll-voucher\">\n<h2>{{ doc.employee_name or doc.employee }}</h2>\n<p><strong>Run Type:</strong> {{ doc.run_type or \"Regular\" }}</p>\n<p>{{ doc.date_from }} to {{ doc.date_to }} · {{ doc.branch or \"\" }}</p>\n{% if doc.run_type == \"13th Month\" %}\n<table class=\"table table-bordered\">\n<tr><td>13th Month Pay</td><td>{{ frappe.utils.fmt_money(doc.thirteenth_month_pay or 0) }}</td></tr>\n<tr><td>Taxable excess</td><td>{{ frappe.utils.fmt_money(doc.taxable_income or 0) }}</td></tr>\n<tr><td>Withholding</td><td>{{ frappe.utils.fmt_money(doc.tax or 0) }}</td></tr>\n<tr><td>Net pay</td><td>{{ frappe.utils.fmt_money(doc.net_pay or 0) }}</td></tr>\n</table>\n<p>This payslip is an annual 13th-month entitlement. It is not a regular attendance payroll.</p>\n{% else %}\n<table class=\"table table-bordered\">\n<tr><td>Basic pay</td><td>{{ frappe.utils.fmt_money(doc.total_basic_pay or 0) }}</td></tr>\n<tr><td>Overtime pay</td><td>{{ frappe.utils.fmt_money(doc.total_overtime_pay or 0) }}</td></tr>\n<tr><td>Holiday pay</td><td>{{ frappe.utils.fmt_money(doc.total_holiday_pay or 0) }}</td></tr>\n<tr><td>Night differential</td><td>{{ frappe.utils.fmt_money(doc.total_night_diff_pay or 0) }}</td></tr>\n<tr><td>Incentive</td><td>{{ frappe.utils.fmt_money(doc.total_incentive or 0) }}</td></tr>\n<tr><td>Deductions</td><td>{{ frappe.utils.fmt_money(doc.less_cash_advance or 0) }}</td></tr>\n<tr><td>SSS</td><td>{{ frappe.utils.fmt_money(doc.sss or 0) }}</td></tr>\n<tr><td>PhilHealth</td><td>{{ frappe.utils.fmt_money(doc.philhealth or 0) }}</td></tr>\n<tr><td>HDMF</td><td>{{ frappe.utils.fmt_money(doc.hdmf or 0) }}</td></tr>\n<tr><td>Tax</td><td>{{ frappe.utils.fmt_money(doc.tax or 0) }}</td></tr>\n<tr><td>Net pay</td><td>{{ frappe.utils.fmt_money(doc.net_pay or 0) }}</td></tr>\n</table>\n{% endif %}\n</div>\n"
+}

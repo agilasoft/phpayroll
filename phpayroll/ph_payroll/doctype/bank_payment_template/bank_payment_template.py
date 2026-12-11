@@ -24,7 +24,7 @@ class BankPaymentTemplate(Document):
 
 
 ALLOWED_BANK_COLUMNS = frozenset(
-	{"employee", "employee_name", "branch", "net_pay", "voucher", "date_to", "taxable_income", "tax"}
+	{"employee", "employee_name", "branch", "net_pay", "voucher", "date_to", "taxable_income", "tax", "run_type", "thirteenth_month_pay"}
 )
 
 
@@ -50,6 +50,10 @@ def row_values_from_voucher(voucher_name, keys):
 			out.append(str(flt(v.taxable_income)))
 		elif k == "tax":
 			out.append(str(flt(v.tax)))
+		elif k == "run_type":
+			out.append(v.run_type or "Regular")
+		elif k == "thirteenth_month_pay":
+			out.append(str(flt(getattr(v, "thirteenth_month_pay", 0))))
 		else:
 			out.append("")
 	return out

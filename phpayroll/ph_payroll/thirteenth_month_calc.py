@@ -1,0 +1,595 @@
+# Copyright (c) 2026, Agilasoft Technologies Inc. and contributors
+# For license information, please see license.txt
+
+"""Pure 13th-month entitlement math.
+
+No database access. Callers pass historical voucher rows. Entitlement is
+one twelfth of eligible basic earnings. The statutory exemption limits
+withholding, not the entitlement itself.
+
+The default exemption follows the National Internal Revenue Code exemption
+for 13th-month pay and other benefits, as amended by the TRAIN law
+(Republic Act No. 10963): PHP 90,000. Presidential Decree No. 851 requires
+the pay itself, including a proportional amount for employees who separate.
+"""
+
+from __future__ import unicode_literals
+
+from calendar import monthrange
+from datetime import date, datetime
+from decimal import Decimal, ROUND_HALF_UP
+
+RUN_REGULAR = "Regular"
+RUN_13TH = "13th Month"
+RUN_SPECIAL = "Special"
+STATUTORY_EXEMPTION = Decimal("90000")
+COMPONENT_FIELDS = ("basic_pay", "overtime_pay", "holiday_pay", "night_diff_pay", "incentive")
+
+
+def money(value):
+	"""Round half up to centavos."""
+	if value is None or value == "":
+		value = 0
+	quantized = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+	return float(quantized)
+
+
+def _dec(value):
+	if value is None or value == "":
+		return Decimal("0")
+	return Decimal(str(value))
+
+
+def as_date(value):
+	if value is None or value == "":
+		return None
+	if isinstance(value, datetime):
+		return value.date()
+	if isinstance(value, date):
+		return value
+	return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+
+
+def canonical_run_type(value):
+	text = ("" if value is None else str(value)).strip()
+	if text in (RUN_REGULAR, RUN_13TH, RUN_SPECIAL):
+		return text
+	if text == "":
+		return RUN_REGULAR
+	return text
+
+
+def earnings_run_allowed(run_type, include_special):
+	kind = canonical_run_type(run_type)
+	if kind == RUN_REGULAR:
+		return True
+	if kind == RUN_SPECIAL:
+		return bool(include_special)
+	return False
+
+
+def gross_entitlement(eligible_basic):
+	return money(_dec(eligible_basic) / Decimal("12"))
+
+
+def outstanding_gross(gross, prior_payments):
+	return money(max(Decimal("0"), _dec(gross) - _dec(prior_payments)))
+
+
+def taxable_excess(prior_benefits, this_payment, exemption):
+	"""Portion of this payment that exceeds the remaining exemption.
+
+	The exemption is not a cap on the amount the employee is owed.
+	"""
+	prior = _dec(prior_benefits)
+	this = _dec(this_payment)
+	ceiling = _dec(exemption if exemption is not None else STATUTORY_EXEMPTION)
+	previously_taxable = max(Decimal("0"), prior - ceiling)
+	combined_taxable = max(Decimal("0"), prior + this - ceiling)
+	return money(combined_taxable - previously_taxable)
+
+
+def tax_on_annual(brackets, amount):
+	amount = _dec(amount)
+	if amount <= 0 or not brackets:
+		return Decimal("0")
+	ordered = sorted(brackets, key=lambda row: _dec(row.get("from")))
+	chosen = None
+	for row in ordered:
+		low = _dec(row.get("from"))
+		high = _dec(row.get("to"))
+		if high <= 0:
+			high = Decimal("1000000000000")
+		if low <= amount <= high:
+			chosen = row
+			break
+	if not chosen:
+		return Decimal("0")
+	excess = amount - _dec(chosen.get("from"))
+	if excess < 0:
+		excess = Decimal("0")
+	return _dec(chosen.get("fixed")) + excess * _dec(chosen.get("rate")) / Decimal("100")
+
+
+def marginal_withholding(brackets, ytd_taxable, excess):
+	"""Additional annual tax caused by the taxable excess, in centavos."""
+	excess_amount = _dec(excess)
+	if excess_amount <= 0:
+		return 0.0
+	if not brackets:
+		return None
+	before = tax_on_annual(brackets, _dec(ytd_taxable))
+	after = tax_on_annual(brackets, _dec(ytd_taxable) + excess_amount)
+	return money(max(Decimal("0"), after - before))
+
+
+def normalize_person_name(value):
+	import re
+
+	text = (value or "").lower()
+	text = re.sub(r"[^a-z0-9\s]", " ", text)
+	return re.sub(r"\s+", " ", text).strip()
+
+
+def names_conflict(left, right):
+	left_name = normalize_person_name(left)
+	right_name = normalize_person_name(right)
+	if not left_name or not right_name:
+		return False
+	if left_name == right_name:
+		return True
+	left_tokens = left_name.split()
+	right_tokens = right_name.split()
+	if sorted(left_tokens) == sorted(right_tokens):
+		return True
+	if (
+		len(left_tokens) >= 2
+		and len(right_tokens) >= 2
+		and left_tokens[0] == right_tokens[0]
+		and left_tokens[-1] == right_tokens[-1]
+		and abs(len(left_tokens) - len(right_tokens)) <= 1
+	):
+		return True
+	return False
+
+
+def duplicate_employee_groups(employees):
+	"""Group records that look like the same person. Never merges them."""
+	groups = []
+	used = set()
+	rows = list(employees or [])
+	for index, row in enumerate(rows):
+		if index in used:
+			continue
+		bucket = [row]
+		for other_index in range(index + 1, len(rows)):
+			other = rows[other_index]
+			if row.get("company") != other.get("company"):
+				continue
+			if names_conflict(row.get("employee_name"), other.get("employee_name")):
+				bucket.append(other)
+				used.add(other_index)
+		if len(bucket) > 1:
+			groups.append(bucket)
+			used.add(index)
+	return groups
+
+
+def _month_start(year, month):
+	return date(year, month, 1)
+
+
+def _month_end(year, month):
+	return date(year, month, monthrange(year, month)[1])
+
+
+def iter_months(start, end):
+	start = as_date(start)
+	end = as_date(end)
+	year, month = start.year, start.month
+	while (year, month) <= (end.year, end.month):
+		yield year, month
+		month += 1
+		if month == 13:
+			month = 1
+			year += 1
+
+
+def _employed_in_month(employee, year, month):
+	start = _month_start(year, month)
+	end = _month_end(year, month)
+	joined = as_date(employee.get("date_of_joining"))
+	relieved = as_date(employee.get("relieving_date"))
+	if joined and joined > end:
+		return False
+	if relieved and relieved < start:
+		return False
+	return True
+
+
+def _component_amount(item, components):
+	total = Decimal("0")
+	for field in components:
+		if field not in COMPONENT_FIELDS:
+			continue
+		total += _dec(item.get(field))
+	return total
+
+
+def _voucher_earnings(voucher, accrual_from, accrual_to, components):
+	"""Eligible component amounts dated inside the accrual window.
+
+	Item rows are the source of truth when they exist, so a manual basic
+	adjustment already stored on the item is counted once. A voucher with no
+	item rows falls back to its header basic pay when the voucher period
+	overlaps the window.
+	"""
+	lines = []
+	items = list(voucher.get("items") or [])
+	dated = []
+	for item in items:
+		item_date = as_date(item.get("date"))
+		if item_date is None:
+			continue
+		if accrual_from <= item_date <= accrual_to:
+			dated.append(item)
+			lines.append(_component_amount(item, components))
+	header_basic = _dec(voucher.get("total_basic_pay"))
+	item_basic = sum((_dec(item.get("basic_pay")) for item in items), Decimal("0"))
+	mismatch = None
+	if items and abs(header_basic - item_basic) > Decimal("1"):
+		mismatch = {
+			"code": "header_item_mismatch",
+			"voucher": voucher.get("name"),
+			"header_basic": money(header_basic),
+			"item_basic": money(item_basic),
+		}
+	if not items and header_basic > 0 and "basic_pay" in components:
+		voucher_from = as_date(voucher.get("date_from"))
+		voucher_to = as_date(voucher.get("date_to"))
+		if voucher_from and voucher_to and voucher_from <= accrual_to and voucher_to >= accrual_from:
+			lines.append(header_basic)
+			mismatch = {
+				"code": "header_only_basic",
+				"voucher": voucher.get("name"),
+				"header_basic": money(header_basic),
+			}
+	return lines, mismatch
+
+
+def ranges_overlap(left_from, left_to, right_from, right_to):
+	left_from, left_to = as_date(left_from), as_date(left_to)
+	right_from, right_to = as_date(right_from), as_date(right_to)
+	if not left_from or not left_to or not right_from or not right_to:
+		return False
+	return left_from <= right_to and right_from <= left_to
+
+
+def regular_overlap_blocks(other_run_type):
+	"""13th-month and Special vouchers do not block a regular payroll run."""
+	return canonical_run_type(other_run_type) == RUN_REGULAR
+
+
+def recompute_allowed(docstatus, run_type, engine):
+	"""Submitted documents stay immutable. Engines cannot cross run types."""
+	if int(docstatus or 0) != 0:
+		return False
+	kind = canonical_run_type(run_type)
+	if kind == RUN_13TH:
+		return engine == RUN_13TH
+	if kind == RUN_SPECIAL:
+		return engine == RUN_SPECIAL
+	if kind == RUN_REGULAR:
+		return engine == RUN_REGULAR
+	return False
+
+
+def generation_decision(
+	outstanding,
+	blocking_codes,
+	draft_same_period,
+	submitted_same_period,
+):
+	if blocking_codes:
+		return "skip_review"
+	if submitted_same_period:
+		return "skip_duplicate_period"
+	if _dec(outstanding) <= 0:
+		return "skip_settled"
+	if draft_same_period:
+		return "update_draft"
+	return "create_draft"
+
+
+def project_employee(
+	employee,
+	vouchers,
+	prior_vouchers,
+	accrual_from,
+	accrual_to,
+	entitlement_year,
+	include_special=False,
+	components=None,
+	exemption=None,
+	tax_enabled=False,
+	brackets=None,
+	ytd_taxable=0,
+	is_mwe=False,
+	duplicate_ids=None,
+):
+	"""Project one employee's 13th-month position from saved vouchers."""
+	components = list(components or ["basic_pay"])
+	accrual_from = as_date(accrual_from)
+	accrual_to = as_date(accrual_to)
+	exemption_amount = _dec(STATUTORY_EXEMPTION if exemption is None else exemption)
+	warnings = []
+	submitted = Decimal("0")
+	draft = Decimal("0")
+	companies = set()
+	branches = set()
+
+	employer = employee.get("company")
+	for voucher in vouchers or []:
+		if int(voucher.get("docstatus") or 0) == 2:
+			continue
+		if not earnings_run_allowed(voucher.get("run_type"), include_special):
+			continue
+		company = voucher.get("company")
+		if company and employer and company != employer:
+			companies.add(company)
+			continue
+		if company:
+			companies.add(company)
+		if voucher.get("branch"):
+			branches.add(voucher.get("branch"))
+		lines, mismatch = _voucher_earnings(voucher, accrual_from, accrual_to, components)
+		if mismatch:
+			warnings.append(dict(mismatch, severity="warning"))
+		amount = sum(lines, Decimal("0"))
+		if int(voucher.get("docstatus") or 0) == 1:
+			submitted += amount
+		elif int(voucher.get("docstatus") or 0) == 0:
+			draft += amount
+
+	if employer:
+		foreign = [name for name in companies if name and name != employer]
+		if foreign:
+			warnings.append({
+				"code": "mixed_employer",
+				"severity": "blocking",
+				"message": "Earnings from another employer were excluded.",
+				"companies": sorted(foreign),
+			})
+	elif len(companies) > 1:
+		warnings.append({
+			"code": "mixed_employer",
+			"severity": "blocking",
+			"message": "Earnings span more than one employer and were not combined.",
+			"companies": sorted(companies),
+		})
+
+	overlapping = _overlapping_regular_vouchers(vouchers, include_special)
+	if overlapping:
+		warnings.append({
+			"code": "overlapping_vouchers",
+			"severity": "blocking",
+			"vouchers": overlapping,
+		})
+
+	missing_months = []
+	for year, month in iter_months(accrual_from, accrual_to):
+		if not _employed_in_month(employee, year, month):
+			continue
+		if not _month_has_submitted_earning(vouchers, year, month, accrual_from, accrual_to, include_special, components):
+			missing_months.append("{0}-{1:02d}".format(year, month))
+	if missing_months:
+		warnings.append({
+			"code": "missing_payroll",
+			"severity": "warning",
+			"months": missing_months,
+		})
+
+	status = employee.get("status") or ""
+	separated = status not in ("", "Active") or bool(employee.get("relieving_date"))
+	if separated:
+		warnings.append({
+			"code": "separated_employee",
+			"severity": "warning",
+			"status": status,
+			"relieving_date": str(employee.get("relieving_date") or ""),
+		})
+	if not employee.get("reporting_branch"):
+		warnings.append({"code": "unassigned_branch", "severity": "warning"})
+	if duplicate_ids:
+		warnings.append({
+			"code": "duplicate_identity",
+			"severity": "blocking",
+			"employees": list(duplicate_ids),
+		})
+
+	gross = gross_entitlement(submitted)
+	prior_rows = []
+	prior_total = Decimal("0")
+	draft_payments = []
+	for voucher in prior_vouchers or []:
+		if canonical_run_type(voucher.get("run_type")) != RUN_13TH:
+			continue
+		if int(voucher.get("docstatus") or 0) == 2:
+			continue
+		paid_on = as_date(voucher.get("date_to"))
+		if paid_on is None or paid_on.year != int(entitlement_year):
+			continue
+		amount = _dec(voucher.get("thirteenth_month_pay"))
+		if amount <= 0:
+			amount = _dec(voucher.get("net_pay"))
+			if amount > 0:
+				warnings.append({
+					"code": "unreconciled_prior_payment",
+					"severity": "warning",
+					"voucher": voucher.get("name"),
+					"message": "Prior 13th-month voucher has no thirteenth_month_pay; net pay was used.",
+				})
+		if int(voucher.get("docstatus") or 0) == 1:
+			prior_rows.append(voucher)
+			prior_total += amount
+		else:
+			draft_payments.append(voucher)
+
+	same_period_draft = _same_period(draft_payments, accrual_from, accrual_to)
+	other_drafts = [row for row in draft_payments if row not in same_period_draft]
+	if other_drafts:
+		warnings.append({
+			"code": "unreconciled_draft_13th",
+			"severity": "blocking",
+			"vouchers": [row.get("name") for row in other_drafts],
+		})
+	same_period_submitted = _same_period(
+		[row for row in prior_rows if int(row.get("docstatus") or 0) == 1],
+		accrual_from,
+		accrual_to,
+	)
+	if separated and prior_total > 0:
+		warnings.append({
+			"code": "possible_final_pay",
+			"severity": "warning",
+			"prior_payment": money(prior_total),
+		})
+
+	outstanding = outstanding_gross(gross, prior_total)
+	excess = taxable_excess(prior_total, outstanding, exemption_amount)
+	withholding = 0.0
+	if is_mwe:
+		withholding = 0.0
+		if excess > 0:
+			warnings.append({
+				"code": "mwe_taxable_excess",
+				"severity": "warning",
+				"taxable_excess": excess,
+			})
+	elif not tax_enabled:
+		withholding = 0.0
+		if excess > 0:
+			warnings.append({
+				"code": "withholding_not_configured",
+				"severity": "warning",
+				"taxable_excess": excess,
+			})
+	else:
+		withholding = marginal_withholding(brackets, ytd_taxable, excess)
+		if withholding is None:
+			warnings.append({"code": "missing_tax_table", "severity": "blocking"})
+			withholding = 0.0
+
+	if submitted <= 0:
+		warnings.append({"code": "zero_eligible_earnings", "severity": "warning"})
+	if draft > 0:
+		warnings.append({
+			"code": "draft_earnings",
+			"severity": "info",
+			"amount": money(draft),
+			"potential_entitlement": gross_entitlement(draft),
+		})
+
+	blocking = [row["code"] for row in warnings if row.get("severity") == "blocking"]
+	decision = generation_decision(
+		outstanding,
+		blocking,
+		bool(same_period_draft),
+		bool(same_period_submitted),
+	)
+	net_payable = money(max(Decimal("0"), _dec(outstanding) - _dec(withholding or 0)))
+	return {
+		"employee": employee.get("name"),
+		"employee_name": employee.get("employee_name"),
+		"status": status or "Active",
+		"reporting_branch": employee.get("reporting_branch") or "",
+		"company": employer or (next(iter(companies)) if len(companies) == 1 else ""),
+		"submitted_basic": money(submitted),
+		"draft_basic": money(draft),
+		"gross_entitlement": gross,
+		"prior_13th_month": money(prior_total),
+		"outstanding_gross": outstanding,
+		"taxable_excess": excess,
+		"withholding": money(withholding or 0),
+		"estimated_net": net_payable,
+		"potential_draft_entitlement": gross_entitlement(draft),
+		"warnings": warnings,
+		"decision": decision,
+		"draft_voucher": (same_period_draft[0].get("name") if same_period_draft else None),
+		"submitted_same_period": [row.get("name") for row in same_period_submitted],
+	}
+
+
+def _same_period(vouchers, accrual_from, accrual_to):
+	matches = []
+	for voucher in vouchers:
+		if as_date(voucher.get("date_from")) == accrual_from and as_date(voucher.get("date_to")) == accrual_to:
+			matches.append(voucher)
+	return matches
+
+
+def _overlapping_regular_vouchers(vouchers, include_special):
+	eligible = []
+	for voucher in vouchers or []:
+		if int(voucher.get("docstatus") or 0) == 2:
+			continue
+		if not earnings_run_allowed(voucher.get("run_type"), include_special):
+			continue
+		eligible.append(voucher)
+	names = []
+	for index, left in enumerate(eligible):
+		for right in eligible[index + 1 :]:
+			if ranges_overlap(left.get("date_from"), left.get("date_to"), right.get("date_from"), right.get("date_to")):
+				pair = tuple(sorted((left.get("name"), right.get("name"))))
+				if pair not in names:
+					names.append(pair)
+	return names
+
+
+def _month_has_submitted_earning(vouchers, year, month, accrual_from, accrual_to, include_special, components):
+	start = max(_month_start(year, month), accrual_from)
+	end = min(_month_end(year, month), accrual_to)
+	for voucher in vouchers or []:
+		if int(voucher.get("docstatus") or 0) != 1:
+			continue
+		if not earnings_run_allowed(voucher.get("run_type"), include_special):
+			continue
+		lines, _mismatch = _voucher_earnings(voucher, start, end, components)
+		if sum(lines, Decimal("0")) > 0:
+			return True
+	return False
+
+
+def summarize_preview(rows):
+	branch_totals = {}
+	company_totals = {}
+	for row in rows:
+		for bucket, key in (
+			(branch_totals, row.get("reporting_branch") or "Unassigned"),
+			(company_totals, row.get("company") or "Unassigned employer"),
+		):
+			entry = bucket.setdefault(
+				key,
+				{
+					"submitted_basic": 0.0,
+					"draft_basic": 0.0,
+					"gross_entitlement": 0.0,
+					"prior_13th_month": 0.0,
+					"outstanding_gross": 0.0,
+					"withholding": 0.0,
+					"estimated_net": 0.0,
+					"employees": 0,
+				},
+			)
+			for field in (
+				"submitted_basic",
+				"draft_basic",
+				"gross_entitlement",
+				"prior_13th_month",
+				"outstanding_gross",
+				"withholding",
+				"estimated_net",
+			):
+				entry[field] = money(_dec(entry[field]) + _dec(row.get(field)))
+			entry["employees"] += 1
+	return {"branch_totals": branch_totals, "company_totals": company_totals}

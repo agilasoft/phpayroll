@@ -19,6 +19,8 @@ THIRTEENTH_MONTH_ITEM_FIELDS = frozenset({
 
 class PayrollVoucher(Document):
 	def validate(self):
+		if (getattr(self, "run_type", None) or RUN_TYPE_REGULAR) == RUN_TYPE_13TH:
+			return
 		if frappe.flags.get("in_migrate") or frappe.flags.get("ignore_payroll_period_lock"):
 			return
 		from phpayroll.ph_payroll.doctype.payroll_period.payroll_period import (
@@ -56,12 +58,44 @@ def _assert_legacy_for_branch(branch):
 		assert_legacy_payroll(frappe.db.get_value("Employee", employee, "company"))
 
 
+def _require_voucher_permission(ptype):
+	if frappe.session.user == "Guest" or not frappe.has_permission("Payroll Voucher", ptype):
+		frappe.throw(_("Not permitted to access Payroll Voucher."), frappe.PermissionError)
+
+
+def _regular_provider():
+	"""Return Belizzo's regular engine when that app registers one.
+
+	A registered provider that fails to import is an error. Falling through to
+	the generic engine would change production regular-payroll amounts.
+	"""
+	import importlib
+
+	paths = frappe.get_hooks("phpayroll_regular_payroll_provider") or []
+	if not paths:
+		return None
+	last_error = None
+	for path in paths:
+		try:
+			module = importlib.import_module(path)
+		except Exception as exc:
+			last_error = exc
+			continue
+		if hasattr(module, "populate_regular_voucher"):
+			return module
+	frappe.throw(_("The configured regular payroll provider could not be loaded: {0}").format(last_error))
+
+
 @frappe.whitelist()
 def run_payroll(date_from, date_to, branch, dry_run=False):
 	dry_run = cint(dry_run)
+	_require_voucher_permission("write")
 	_assert_legacy_for_branch(branch)
 	if dry_run:
 		return preview_payroll(date_from, date_to, branch)
+	provider = _regular_provider()
+	if provider and hasattr(provider, "run_regular_payroll"):
+		return provider.run_regular_payroll(date_from, date_to, branch)
 
 	frappe.msgprint(
 		_("Running payroll from {0} to {1} for branch {2}").format(date_from, date_to, branch),
@@ -88,10 +122,13 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 @frappe.whitelist()
 def preview_payroll(date_from, date_to, branch):
 	"""Compute payroll in memory per active employee; does not insert or update vouchers."""
+	_require_voucher_permission("read")
 	_assert_legacy_for_branch(branch)
 	frappe.flags.ignore_payroll_period_lock = True
+	frappe.flags.phpayroll_preview = True
 	try:
 		out = []
+		provider = _regular_provider()
 		employees = frappe.get_all("Employee", filters={"status": "Active", "reporting_branch": branch})
 		for row in employees:
 			emp_doc = frappe.get_cached_doc("Employee", row.name)
@@ -105,7 +142,10 @@ def preview_payroll(date_from, date_to, branch):
 			v.basic_hours = getattr(emp_doc, "basic_hours", None)
 			v.hourly_rate = getattr(emp_doc, "hourly_rate", None)
 			v.allow_incentive = getattr(emp_doc, "allow_incentive", None)
-			populate_items(v)
+			if provider:
+				provider.populate_regular_voucher(v)
+			else:
+				populate_items(v)
 			out.append(
 				{
 					"employee": v.employee,
@@ -120,16 +160,34 @@ def preview_payroll(date_from, date_to, branch):
 			)
 		return out
 	finally:
+		frappe.flags.phpayroll_preview = False
 		frappe.flags.ignore_payroll_period_lock = False
    
 @frappe.whitelist()
 def recompute_payroll_voucher(voucher_name):
+    _require_voucher_permission("write")
     voucher = frappe.get_doc("Payroll Voucher", voucher_name)
-    if voucher.run_type == RUN_TYPE_13TH:
+    if cint(voucher.docstatus) != 0:
+        frappe.throw(
+            _("Submitted payroll cannot be recomputed. Use an adjustment or amendment."),
+            title=_("Payroll Locked"),
+        )
+    run_type = getattr(voucher, "run_type", None) or RUN_TYPE_REGULAR
+    if run_type == RUN_TYPE_13TH:
         populate_13th_month_voucher(voucher)
+    elif run_type == RUN_TYPE_SPECIAL:
+        frappe.throw(_("Special payroll has no recomputation engine."))
+    elif run_type != RUN_TYPE_REGULAR:
+        frappe.throw(_("Unsupported payroll run type {0}.").format(run_type))
     else:
-        populate_items(voucher)
-    voucher.save(ignore_permissions=True)
+        provider = _regular_provider()
+        if provider:
+            provider.populate_regular_voucher(voucher)
+        else:
+            populate_items(voucher)
+    if cint(voucher.docstatus) != 0:
+        frappe.throw(_("Submitted payroll cannot be recomputed."))
+    voucher.save()
     frappe.msgprint(
         _("Payroll voucher recomputed successfully. Voucher updated: {0}").format(voucher.name),
         title=_("Payroll Recompute Complete"),
@@ -138,44 +196,54 @@ def recompute_payroll_voucher(voucher_name):
 
 
 @frappe.whitelist()
-def run_13th_month(date_from, date_to, branch):
-    from phpayroll.ph_payroll.doctype.payroll_settings.payroll_settings import get_defaults_for_13th_month
+def preview_13th_month(date_from, date_to, branch=None, entitlement_year=None):
+    """Read-only entitlement preview. Does not insert, update, or submit."""
+    from phpayroll.ph_payroll.thirteenth_month_run import preview_13th_month as build_preview
 
-    _assert_legacy_for_branch(branch)
-    enabled, _include_special, _codes = get_defaults_for_13th_month()
-    if not enabled:
-        frappe.throw(_("Enable 13th month in Payroll Settings."))
+    return build_preview(date_from, date_to, branch=branch or None, entitlement_year=entitlement_year)
 
-    frappe.msgprint(
-        _("Running 13th month for {0} to {1}, branch {2}").format(date_from, date_to, branch),
-        title=_("13th Month Run Start"),
+
+@frappe.whitelist()
+def run_13th_month(date_from, date_to, branch=None, entitlement_year=None, confirmed=0):
+    from phpayroll.ph_payroll.thirteenth_month_run import generate_13th_month
+
+    if not cint(confirmed):
+        frappe.throw(_("Preview 13th month and confirm before generating vouchers."))
+    result = generate_13th_month(
+        date_from,
+        date_to,
+        branch=branch or None,
+        entitlement_year=entitlement_year,
     )
-    payroll_vouchers = []
-    employees = frappe.get_all("Employee", filters={"status": "Active", "reporting_branch": branch})
-    for employee in employees:
-        voucher = get_or_create_payroll_voucher(employee.name, date_from, date_to, branch, RUN_TYPE_13TH)
-        if voucher:
-            populate_13th_month_voucher(voucher)
-            voucher.save(ignore_permissions=True)
-            payroll_vouchers.append(voucher.name)
+    return result
 
-    frappe.msgprint(
-        _("13th month run completed. Vouchers: {0}").format(", ".join(payroll_vouchers) or _("none")),
-        title=_("13th Month Run Complete"),
-    )
-    return _("13th month run completed. Vouchers: {0}").format(", ".join(payroll_vouchers) or _("none"))
+
+def _run_type_clause(run_type):
+    if run_type == RUN_TYPE_REGULAR:
+        return "IFNULL(run_type, 'Regular') = 'Regular'"
+    return "run_type = %(run_type)s"
 
 
 def get_or_create_payroll_voucher(employee, date_from, date_to, branch, run_type=RUN_TYPE_REGULAR):
-    existing_vouchers = frappe.get_all(
-        "Payroll Voucher",
-        filters={
+    type_clause = _run_type_clause(run_type)
+    existing_vouchers = frappe.db.sql(
+        """
+        SELECT name FROM `tabPayroll Voucher`
+        WHERE employee = %(employee)s
+            AND IFNULL(branch, '') = %(branch)s
+            AND date_from = %(date_from)s
+            AND date_to = %(date_to)s
+            AND docstatus < 2
+            AND {type_clause}
+        """.format(type_clause=type_clause),
+        {
             "employee": employee,
-            "branch": branch,
+            "branch": branch or "",
             "date_from": date_from,
             "date_to": date_to,
             "run_type": run_type,
         },
+        as_dict=True,
     )
 
     if existing_vouchers:
@@ -186,15 +254,24 @@ def get_or_create_payroll_voucher(employee, date_from, date_to, branch, run_type
         )
         return existing_voucher
 
-    overlapping_vouchers = frappe.get_all(
-        "Payroll Voucher",
-        filters={
+    overlapping_vouchers = frappe.db.sql(
+        """
+        SELECT name FROM `tabPayroll Voucher`
+        WHERE employee = %(employee)s
+            AND IFNULL(branch, '') = %(branch)s
+            AND docstatus < 2
+            AND date_from <= %(date_to)s
+            AND date_to >= %(date_from)s
+            AND {type_clause}
+        """.format(type_clause=type_clause),
+        {
             "employee": employee,
-            "branch": branch,
+            "branch": branch or "",
+            "date_from": date_from,
+            "date_to": date_to,
             "run_type": run_type,
-            "date_from": ["<=", date_to],
-            "date_to": [">=", date_from],
         },
+        as_dict=True,
     )
 
     if overlapping_vouchers:
@@ -226,16 +303,17 @@ def get_13th_month_annual_base(employee, branch, date_from, date_to, include_spe
         "COALESCE(SUM(pi.`{0}`), 0) AS `sum_{0}`".format(f) for f in fieldnames
     )
     if include_special:
-        type_clause = "pv.run_type IN ('Regular', 'Special')"
+        type_clause = "IFNULL(pv.run_type, 'Regular') IN ('Regular', 'Special')"
     else:
-        type_clause = "pv.run_type = 'Regular'"
+        type_clause = "IFNULL(pv.run_type, 'Regular') = 'Regular'"
+    # branch is accepted for older callers and is not a filter. A mid-year
+    # transfer must keep earnings from every branch of the same employee.
     sql = """
         SELECT {sums}
         FROM `tabPayroll Item` pi
         INNER JOIN `tabPayroll Voucher` pv ON pi.parent = pv.name AND pi.parenttype = 'Payroll Voucher'
         WHERE pv.employee = %(employee)s
-            AND IFNULL(pv.branch, '') = IFNULL(%(branch)s, '')
-            AND IFNULL(pv.docstatus, 0) < 2
+            AND pv.docstatus = 1
             AND {type_clause}
             AND pi.date BETWEEN %(d0)s AND %(d1)s
     """.format(sums=sum_parts, type_clause=type_clause)
@@ -256,35 +334,9 @@ def get_13th_month_annual_base(employee, branch, date_from, date_to, include_spe
 
 
 def populate_13th_month_voucher(voucher):
-    from phpayroll.ph_payroll.doctype.payroll_settings.payroll_settings import get_defaults_for_13th_month
+    from phpayroll.ph_payroll.thirteenth_month_run import populate_13th_month_voucher as fill_voucher
 
-    if (getattr(voucher, "run_type", None) or RUN_TYPE_REGULAR) != RUN_TYPE_13TH:
-        return
-    enabled, include_special, fieldnames = get_defaults_for_13th_month()
-    if not enabled:
-        frappe.throw(_("Enable 13th month in Payroll Settings."))
-
-    annual = get_13th_month_annual_base(
-        voucher.employee,
-        voucher.branch,
-        voucher.date_from,
-        voucher.date_to,
-        include_special,
-        fieldnames,
-    )
-    thirteenth = flt(annual) / 12.0
-
-    voucher.set("items", [])
-    voucher.set("deductions", [])
-    for _field in (
-        "total_basic_pay", "total_overtime_pay", "total_holiday_pay", "total_night_diff_pay", "total_incentive",
-        "taxable_income", "tax", "sss", "philhealth", "hdmf", "less_cash_advance",
-        "ss_er", "ss_ee", "ss_total", "wisp_er", "wisp_ee", "ec_er",
-        "ph_ee", "ph_er", "hd_ee", "hd_er", "total_contribution",
-    ):
-        voucher.set(_field, 0)
-    voucher.thirteenth_month_pay = thirteenth
-    voucher.net_pay = thirteenth
+    return fill_voucher(voucher)
 
 def sync_employee_pay_fields(voucher):
     """Refresh pay inputs from Employee so server-side payroll runs have rates."""
@@ -309,6 +361,8 @@ def populate_items(voucher):
         frappe.throw(
             _("Run Type is 13th Month. Use Recompute Payroll to refresh 13th month amounts.")
         )
+    if run_type != RUN_TYPE_REGULAR:
+        frappe.throw(_("Run Type {0} cannot be computed with the regular payroll engine.").format(run_type))
 
     date_from = voucher.date_from
     date_to = voucher.date_to
@@ -1406,8 +1460,12 @@ def get_monthly_basic_pay_from_items(employee, date_from):
         filters={
             'employee': employee,
             'date_from': ['>=', first_day],
-            'date_to': ['<=', last_day]
+            'date_to': ['<=', last_day],
         },
+        or_filters=[
+            ['run_type', 'in', ['Regular', 'Special']],
+            ['run_type', 'is', 'not set'],
+        ],
         fields=['total_basic_pay']
     )
 

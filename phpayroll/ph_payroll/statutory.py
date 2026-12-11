@@ -143,6 +143,7 @@ def get_previous_period_amounts(employee, fields, date_from, source="auto"):
 				"date_from": [">=", first_day],
 				"date_to": ["<", date_from],
 			},
+			or_filters=_regular_or_blank_run_type(),
 			fields=fields,
 		)
 		for voucher in vouchers:
@@ -226,6 +227,17 @@ def calculate_withholding_tax(
 	return max(flt(annual_tax) - already, 0) / remaining if remaining else 0.0
 
 
+def _regular_or_blank_run_type():
+	"""Regular and Special payroll, plus legacy rows whose run type was never stored.
+
+	13th-month vouchers are excluded so they do not enter SSS, PhilHealth, or Pag-IBIG bases.
+	"""
+	return [
+		["run_type", "in", ["Regular", "Special"]],
+		["run_type", "is", "not set"],
+	]
+
+
 def empty_contributions():
 	return frappe._dict(
 		ss_ee=0,
@@ -284,6 +296,7 @@ def calculate_statutory(
 					"date_from": [">=", first_day],
 					"date_to": ["<", start_date],
 				},
+				or_filters=_regular_or_blank_run_type(),
 				fields=["total_basic_pay"],
 			):
 				prior_basic += flt(voucher.get("total_basic_pay"))

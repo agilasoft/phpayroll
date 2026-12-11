@@ -124,7 +124,7 @@ def _ytd_conditions(voucher, year):
 		"employee = %(employee)s",
 		"YEAR(date_to) = %(year)s",
 		"IFNULL(branch, '') = %(branch)s",
-		"run_type IN ('Regular', 'Special')",
+		"IFNULL(run_type, 'Regular') IN ('Regular', 'Special')",
 		"docstatus != 2",
 	]
 	params = {

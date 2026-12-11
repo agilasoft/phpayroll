@@ -34,7 +34,7 @@ def execute(filters=None):
 		WHERE pv.docstatus = 1
 			AND YEAR(pv.date_to) = %(y)s
 			AND MONTH(pv.date_to) = %(m)s
-			AND pv.run_type IN ('Regular', 'Special')
+			AND IFNULL(pv.run_type, 'Regular') IN ('Regular', 'Special')
 			{0}
 		ORDER BY pv.employee
 		""".format(

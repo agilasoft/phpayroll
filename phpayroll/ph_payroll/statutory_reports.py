@@ -36,7 +36,7 @@ def export_bir_2316_summary_csv(year, branch=None):
 		LEFT JOIN `tabEmployee` e ON e.name = pv.employee
 		WHERE pv.docstatus = 1
 			AND YEAR(pv.date_to) = %(y)s
-			AND pv.run_type IN ('Regular', 'Special')
+			AND IFNULL(pv.run_type, 'Regular') IN ('Regular', 'Special')
 			{branch_clause}
 		GROUP BY pv.employee, e.employee_name
 		ORDER BY pv.employee
@@ -103,7 +103,7 @@ def export_alphalist_csv(year, branch=None):
 		LEFT JOIN `tabEmployee` e ON e.name = pv.employee
 		WHERE pv.docstatus = 1
 			AND YEAR(pv.date_to) = %(y)s
-			AND pv.run_type IN ('Regular', 'Special')
+			AND IFNULL(pv.run_type, 'Regular') IN ('Regular', 'Special')
 			{branch_clause}
 		GROUP BY pv.employee, e.employee_name
 		ORDER BY pv.employee

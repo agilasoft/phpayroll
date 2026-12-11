@@ -104,6 +104,7 @@
    "fieldname": "run_type",
    "fieldtype": "Select",
    "in_list_view": 1,
+   "in_standard_filter": 1,
    "label": "Run Type",
    "options": "Regular\n13th Month\nSpecial",
    "reqd": 1
@@ -184,6 +185,7 @@
    "description": "Total 13th month pay for this run (annual included base divided by 12).",
    "fieldname": "thirteenth_month_pay",
    "fieldtype": "Currency",
+   "in_list_view": 1,
    "label": "13th Month Pay",
    "read_only": 1
   },

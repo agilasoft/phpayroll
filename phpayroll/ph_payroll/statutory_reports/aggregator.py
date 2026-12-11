@@ -93,6 +93,13 @@ def _add_slip(totals, slip):
 
 
 def _add_voucher(totals, voucher):
+	run_type = voucher.get("run_type") or "Regular"
+	if run_type == "13th Month":
+		pay = flt(voucher.get("thirteenth_month_pay") or voucher.get("net_pay"))
+		totals.thirteenth += pay
+		totals.tax += flt(voucher.get("tax"))
+		totals.gross += pay
+		return totals
 	totals.basic += flt(voucher.get("total_basic_pay"))
 	totals.overtime += flt(voucher.get("total_overtime_pay"))
 	totals.holiday += flt(voucher.get("total_holiday_pay"))
@@ -186,6 +193,8 @@ def aggregate_employees(company, year, month=None, branch=None):
 				"hd_er",
 				"less_cash_advance",
 				"net_pay",
+				"run_type",
+				"thirteenth_month_pay",
 			],
 		):
 			vouchers_by_employee.setdefault(voucher.employee, []).append(voucher)
