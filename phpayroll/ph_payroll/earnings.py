@@ -169,39 +169,62 @@ def manual_attendance_time(employee, date, attendance_type, branch=None):
 	return {"time": rows[0].time, "branch": rows[0].branch}
 
 
+def submitted_liquidations(employee, date):
+	"""Liquidation rows payroll may deduct: positive amounts on submitted Cash Advances only.
+
+	Employees can save draft Cash Advances with any amount, so drafts, cancelled advances
+	and non-positive rows must never reach net pay. The child rows are filtered on their own
+	docstatus as well, so an advance cancelled after the parent lookup is still excluded.
+	"""
+	parents = frappe.get_all(
+		"Cash Advance",
+		filters={"employee": employee, "docstatus": 1},
+		pluck="name",
+		ignore_permissions=True,
+	)
+	if not parents:
+		return []
+	rows = frappe.get_all(
+		"Cash Advance Liquidation",
+		filters={
+			"parenttype": "Cash Advance",
+			"parent": ["in", parents],
+			"docstatus": 1,
+			"date": date,
+			"amount": [">", 0],
+		},
+		fields=["parent", "amount"],
+		ignore_permissions=True,
+	)
+	return [row for row in rows if row.parent in parents and flt(row.amount) > 0]
+
+
 def cash_advance_for_date(employee, date, bucket=None):
 	total = 0
-	parents = frappe.get_all("Cash Advance", filters={"employee": employee}, pluck="name", ignore_permissions=True)
-	for name in parents:
-		liquidations = frappe.get_all(
-			"Cash Advance Liquidation",
-			filters={"parent": name, "date": date},
-			fields=["amount"],
-			ignore_permissions=True,
-		)
-		for row in liquidations:
-			amount = flt(row.amount)
-			total += amount
-			if bucket is not None and amount:
-				ca = frappe.db.get_value(
-					"Cash Advance", name, ["type", "purpose"], as_dict=True
-				) or {}
-				exists = any(
-					getattr(d, "reference_no", None) == name
-					and str(getattr(d, "date", "")) == str(date)
-					for d in bucket.deductions
+	for row in submitted_liquidations(employee, date):
+		name = row.parent
+		amount = flt(row.amount)
+		total += amount
+		if bucket is not None:
+			ca = frappe.db.get_value(
+				"Cash Advance", name, ["type", "purpose"], as_dict=True
+			) or {}
+			exists = any(
+				getattr(d, "reference_no", None) == name
+				and str(getattr(d, "date", "")) == str(date)
+				for d in bucket.deductions
+			)
+			if not exists:
+				bucket.append(
+					"deductions",
+					{
+						"reference_no": name,
+						"date": date,
+						"type": ca.get("type"),
+						"amount": amount,
+						"remarks": f"{ca.get('purpose') or ''} - Liquidation: {amount}",
+					},
 				)
-				if not exists:
-					bucket.append(
-						"deductions",
-						{
-							"reference_no": name,
-							"date": date,
-							"type": ca.get("type"),
-							"amount": amount,
-							"remarks": f"{ca.get('purpose') or ''} - Liquidation: {amount}",
-						},
-					)
 	return total
 
 

@@ -804,59 +804,45 @@ def fetch_overtime_hours(employee, date):
 
 def fetch_cash_advance(employee, date, voucher=None):
     try:
-        # Use get_all (not get_list): payroll must see liquidations even when the current user
-        # cannot read Cash Advance via role permissions (e.g. HR running another employee's payroll).
-        parent_docs = frappe.get_all(
-            "Cash Advance",
-            filters={"employee": employee},
-            fields=["name"],
-            ignore_permissions=True,
-        )
+        from phpayroll.ph_payroll.earnings import submitted_liquidations
 
         total_cash_advance = 0
         deductions_added = 0
 
-        for doc in parent_docs:
-            liquidations = frappe.get_all(
-                "Cash Advance Liquidation",
-                filters={"parent": doc.name, "date": date},
-                fields=["amount"],
-                ignore_permissions=True,
-            )
+        for liquidation in submitted_liquidations(employee, date):
+            ca_name = liquidation.parent
+            total_cash_advance += flt(liquidation.amount)
 
-            for liquidation in liquidations:
-                total_cash_advance += flt(liquidation.amount)
+            # If voucher is provided, add to deductions table
+            if voucher:
+                ca_info = frappe.db.get_value(
+                    "Cash Advance",
+                    ca_name,
+                    ["type", "purpose"],
+                    as_dict=True,
+                )
+                if not ca_info:
+                    continue
 
-                # If voucher is provided, add to deductions table
-                if voucher and flt(liquidation.amount) > 0:
-                    ca_info = frappe.db.get_value(
-                        "Cash Advance",
-                        doc.name,
-                        ["type", "purpose"],
-                        as_dict=True,
+                # Check if this deduction already exists to avoid duplicates
+                existing_deduction = None
+                for existing in voucher.deductions:
+                    if (existing.reference_no == ca_name and
+                            existing.date == date):
+                        existing_deduction = existing
+                        break
+
+                if not existing_deduction:
+                    deduction = voucher.append('deductions', {})
+                    deduction.reference_no = ca_name
+                    deduction.date = date
+                    deduction.type = ca_info.get("type")
+                    deduction.amount = flt(liquidation.amount)
+                    deduction.remarks = (
+                        f"{ca_info.get('purpose') or ''} - Liquidation Amount: {flt(liquidation.amount)}"
                     )
-                    if not ca_info:
-                        continue
-
-                    # Check if this deduction already exists to avoid duplicates
-                    existing_deduction = None
-                    for existing in voucher.deductions:
-                        if (existing.reference_no == doc.name and
-                                existing.date == date):
-                            existing_deduction = existing
-                            break
-
-                    if not existing_deduction:
-                        deduction = voucher.append('deductions', {})
-                        deduction.reference_no = doc.name
-                        deduction.date = date
-                        deduction.type = ca_info.get("type")
-                        deduction.amount = flt(liquidation.amount)
-                        deduction.remarks = (
-                            f"{ca_info.get('purpose') or ''} - Liquidation Amount: {flt(liquidation.amount)}"
-                        )
-                        deductions_added += 1
-                        frappe.msgprint(f"Added deduction: {doc.name} on {date} for {liquidation.amount}", title="Debug")
+                    deductions_added += 1
+                    frappe.msgprint(f"Added deduction: {ca_name} on {date} for {liquidation.amount}", title="Debug")
         
         if voucher and deductions_added > 0:
             frappe.msgprint(f"Total deductions added for {employee} on {date}: {deductions_added}", title="Debug")
