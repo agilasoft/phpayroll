@@ -110,7 +110,9 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 
 		if not voucher or cint(voucher.docstatus) != 0:
 			continue
-		if (voucher.run_type or RUN_TYPE_REGULAR) != RUN_TYPE_REGULAR:
+		if not (voucher.run_type or "").strip():
+			voucher.run_type = RUN_TYPE_REGULAR
+		if voucher.run_type != RUN_TYPE_REGULAR:
 			continue
 		populate_items(voucher)
 		voucher.save(ignore_permissions=True)
@@ -176,7 +178,10 @@ def recompute_payroll_voucher(voucher_name):
             _("Submitted payroll cannot be recomputed. Use an adjustment or amendment."),
             title=_("Payroll Locked"),
         )
-    run_type = getattr(voucher, "run_type", None) or RUN_TYPE_REGULAR
+    run_type = (getattr(voucher, "run_type", None) or "").strip()
+    if not run_type:
+        voucher.run_type = RUN_TYPE_REGULAR
+        run_type = RUN_TYPE_REGULAR
     if run_type == RUN_TYPE_13TH:
         populate_13th_month_voucher(voucher)
     elif run_type == RUN_TYPE_SPECIAL:
@@ -381,7 +386,9 @@ def sync_employee_pay_fields(voucher):
 
 
 def populate_items(voucher):
-    run_type = getattr(voucher, "run_type", None) or RUN_TYPE_REGULAR
+    if not (getattr(voucher, "run_type", None) or "").strip():
+        voucher.run_type = RUN_TYPE_REGULAR
+    run_type = voucher.run_type
     if run_type == RUN_TYPE_13TH:
         frappe.throw(
             _("Run Type is 13th Month. Use Recompute Payroll to refresh 13th month amounts.")

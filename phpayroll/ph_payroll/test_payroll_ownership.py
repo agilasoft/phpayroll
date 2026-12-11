@@ -322,6 +322,11 @@ class TestSafetyDecisions(unittest.TestCase):
 		self.assertIn('savepoint("ph_13th_batch")', generate)
 		self.assertIn('rollback(save_point="ph_13th_batch")', generate)
 		self.assertIn("FOR UPDATE", source)
+		regular = Path(__file__).resolve().parents[1].joinpath(
+			"ph_payroll", "doctype", "payroll_voucher", "payroll_voucher.py"
+		).read_text()
+		populate = regular.split("def populate_items", 1)[1].split("\ndef ", 1)[0]
+		self.assertIn("voucher.run_type = RUN_TYPE_REGULAR", populate)
 
 
 class TestMigrationClassification(unittest.TestCase):
