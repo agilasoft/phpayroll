@@ -1,5 +1,11 @@
 frappe.ui.form.on('Payroll Voucher', {
     refresh: function(frm) {
+        if (frm.doc.run_type === "13th Month") {
+            frm.set_intro(
+                __("13th-month pay uses saved historical basic earnings. Recompute does not rerun attendance or refresh pay rates."),
+                "blue"
+            );
+        }
         if (frm.doc.docstatus === 0) {
             frm.page.add_menu_item(__('Recompute Payroll'), function() {
                 frappe.confirm(__('Are you sure you want to recompute this payroll voucher?'),

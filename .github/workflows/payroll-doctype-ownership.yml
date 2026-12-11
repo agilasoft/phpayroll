@@ -1,0 +1,15 @@
+name: payroll-doctype-ownership
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  ownership:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Canonical payroll DocTypes have one owner
+        run: python3 phpayroll/scripts/check_duplicate_payroll_doctypes.py --phpayroll .
+      - name: 13th-month and migration unit tests
+        run: python3 -m unittest phpayroll.ph_payroll.test_payroll_ownership

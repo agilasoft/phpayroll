@@ -28,8 +28,13 @@ doctype_js = {
 	"Employee": "public/js/employee.js",
 }
 
+before_migrate = ["phpayroll.ph_payroll.payroll_ownership.claim_module_ownership"]
 after_install = "phpayroll.install.after_install"
 after_migrate = "phpayroll.install.after_migrate"
+
+# Belizzo registers its own regular-payroll provider. PH Payroll does not
+# import Belizzo. 13th-month payroll always uses PH Payroll.
+phpayroll_regular_payroll_provider = []
 
 override_doctype_class = {
 	"Salary Slip": "phpayroll.overrides.salary_slip.PHSalarySlip",
