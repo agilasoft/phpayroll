@@ -51,24 +51,43 @@ def claim_module_ownership():
 	"""
 	import frappe
 
+	print("PH Payroll: Starting claim_module_ownership (before_migrate)...")
+	
 	if not frappe.db.table_exists("DocType"):
+		print("PH Payroll: DocType table does not exist yet, skipping ownership claim")
 		return
+	
 	snapshot_standard_permissions()
+	claimed_count = 0
+	
 	for name in CANONICAL_PAYROLL_DOCTYPES:
 		if not frappe.db.exists("DocType", name):
+			print(f"PH Payroll: DocType '{name}' does not exist yet")
 			continue
 		current = frappe.db.get_value("DocType", name, "module")
 		if current == CANONICAL_MODULE:
+			print(f"PH Payroll: DocType '{name}' already owned by {CANONICAL_MODULE}")
 			continue
-		frappe.db.sql(
-			"""
-			UPDATE `tabDocType`
-			SET `module` = %s
-			WHERE `name` = %s AND IFNULL(`module`, '') != %s
-			""",
-			(CANONICAL_MODULE, name, CANONICAL_MODULE),
-		)
-		print("PH Payroll claimed DocType {0} (was {1})".format(name, current))
+		try:
+			frappe.db.sql(
+				"""
+				UPDATE `tabDocType`
+				SET `module` = %s
+				WHERE `name` = %s AND IFNULL(`module`, '') != %s
+				""",
+				(CANONICAL_MODULE, name, CANONICAL_MODULE),
+			)
+			print("PH Payroll: ✅ Claimed DocType '{0}' (was '{1}')".format(name, current))
+			claimed_count += 1
+		except Exception as e:
+			print(f"PH Payroll: ❌ Failed to claim DocType '{name}': {str(e)}")
+	
+	if claimed_count > 0:
+		print(f"PH Payroll: Successfully claimed {claimed_count} DocType(s)")
+	else:
+		print("PH Payroll: No DocTypes needed claiming")
+	
+	print("PH Payroll: claim_module_ownership completed")
 
 
 def snapshot_standard_permissions():
