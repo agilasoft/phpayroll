@@ -483,9 +483,16 @@ class TestOwnershipCheck(unittest.TestCase):
 		for header in ("[pre_model_sync]", "[post_model_sync]"):
 			self.assertNotIn(header, pre)
 			self.assertNotIn(header, post)
-		self.assertEqual(post, ["phpayroll.patches.claim_canonical_payroll_schema"])
+		self.assertEqual(
+			post,
+			[
+				"phpayroll.patches.merge_hr_overtime_type",
+				"phpayroll.patches.claim_canonical_payroll_schema",
+			],
+		)
 		self.assertIn("phpayroll.patches.set_payroll_voucher_run_type_default", pre)
 		self.assertIn("phpayroll.patches.backfill_payroll_holiday_rates", pre)
+		self.assertIn("phpayroll.patches.fix_role_name_field", pre)
 		self.assertNotIn("phpayroll.patches.claim_canonical_payroll_schema", pre)
 
 	def test_detector_flags_a_duplicate_doctype(self):

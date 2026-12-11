@@ -28,7 +28,10 @@ doctype_js = {
 	"Employee": "public/js/employee.js",
 }
 
-before_migrate = ["phpayroll.ph_payroll.payroll_ownership.claim_module_ownership"]
+before_migrate = [
+	"phpayroll.ph_payroll.payroll_ownership.claim_module_ownership",
+	"phpayroll.ph_payroll.role_hooks.repair_missing_role_names",
+]
 after_install = "phpayroll.install.after_install"
 after_migrate = "phpayroll.install.after_migrate"
 
@@ -41,6 +44,10 @@ override_doctype_class = {
 }
 
 doc_events = {
+	"Role": {
+		"before_validate": "phpayroll.ph_payroll.role_hooks.fill_role_name",
+		"before_insert": "phpayroll.ph_payroll.role_hooks.fill_role_name",
+	},
 	"Employee": {
 		"validate": "phpayroll.ph_payroll.employee_hooks.sync_reporting_branch",
 	},
