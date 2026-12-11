@@ -86,15 +86,16 @@ This will display:
 
 1. **phpayroll/patches/merge_hr_overtime_type.py**
    - New migration patch
-   - Runs in pre_model_sync phase
-   - Claims ownership before schema sync
+   - Runs in post_model_sync phase (after schema sync, before validation)
+   - Claims ownership after schema sync completes
 
 2. **phpayroll/patches.txt**
-   - Added merge_hr_overtime_type to pre_model_sync section
+   - Added merge_hr_overtime_type to post_model_sync section
 
 3. **phpayroll/ph_payroll/payroll_ownership.py**
-   - Enhanced with immediate commit and verification
+   - Enhanced with in-transaction verification
    - Better error handling and logging
+   - Removed explicit commits (let Frappe manage transactions)
 
 4. **phpayroll/scripts/fix_overtime_type_ownership.py**
    - Manual fix script with status checking
@@ -114,15 +115,18 @@ This will display:
 ├── fix_statutory_report_links
 ├── fix_report_section_indent
 ├── ensure_leave_types
-├── backfill_payroll_holiday_rates
-└── merge_hr_overtime_type ⭐ NEW
-    └── Claims Overtime Type ownership (redundant safety)
+└── backfill_payroll_holiday_rates
 
 [model_sync]
 ├── Frappe syncs all DocType schemas
-└── PH Payroll's overtime_type.json is now authoritative
+├── Each app's JSON loaded (last app wins for 'module' field)
+└── If HR's JSON loads last, ownership might revert to HR
 
 [post_model_sync patches]
+├── merge_hr_overtime_type ⭐ NEW
+│   ├── Claims Overtime Type ownership (after schema sync)
+│   ├── Ensures PH Payroll owns it before validation
+│   └── Throws error if claim fails
 └── claim_canonical_payroll_schema
     ├── _require_ownership() ✅ Now passes
     ├── Verifies Overtime Type owned by PH Payroll

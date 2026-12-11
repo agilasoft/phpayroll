@@ -59,10 +59,10 @@ def fix_ownership():
 			WHERE `name` = 'Overtime Type'
 			"""
 		)
-		frappe.db.commit()
-		print("✅ Ownership updated")
+		print("✅ Ownership updated (commit on transaction end)")
 	except Exception as e:
 		print(f"❌ Failed to update ownership: {str(e)}")
+		frappe.db.rollback()
 		return {"success": False, "message": str(e)}
 	
 	# Verify the change

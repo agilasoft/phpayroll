@@ -77,10 +77,7 @@ def claim_module_ownership():
 				""",
 				(CANONICAL_MODULE, name, CANONICAL_MODULE),
 			)
-			# Commit immediately to ensure the change persists
-			frappe.db.commit()
-			
-			# Verify the change
+			# Verify the change within the same transaction
 			verify_module = frappe.db.get_value("DocType", name, "module")
 			if verify_module == CANONICAL_MODULE:
 				print("PH Payroll: ✅ Claimed DocType '{0}' (was '{1}')".format(name, current))
