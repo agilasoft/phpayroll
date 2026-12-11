@@ -22,6 +22,7 @@ from decimal import Decimal, ROUND_HALF_UP
 RUN_REGULAR = "Regular"
 RUN_13TH = "13th Month"
 RUN_SPECIAL = "Special"
+RUN_REVIEW = "Review"
 STATUTORY_EXEMPTION = Decimal("90000")
 COMPONENT_FIELDS = ("basic_pay", "overtime_pay", "holiday_pay", "night_diff_pay", "incentive")
 
@@ -76,6 +77,12 @@ def legacy_regular_run_type_sql(column="run_type"):
 	"""Match Regular plus NULL and empty-string legacy values. IFNULL misses ''."""
 	column = _sql_column(column)
 	return "({0} IS NULL OR {0} = '' OR {0} = 'Regular')".format(column)
+
+
+def regular_period_occupied_sql(column="run_type"):
+	"""Regular, blank legacy, and unclassified Review rows occupy a regular period."""
+	column = _sql_column(column)
+	return "({0} IS NULL OR {0} = '' OR {0} IN ('Regular', 'Review'))".format(column)
 
 
 def legacy_contribution_run_type_sql(column="run_type"):
@@ -179,25 +186,35 @@ def names_conflict(left, right):
 
 
 def duplicate_employee_groups(employees):
-	"""Group records that look like the same person. Never merges them."""
-	groups = []
-	used = set()
+	"""Group records that look like the same person. Never merges them.
+
+	Matching is transitive: if A matches B and B matches C, all three are one group.
+	"""
 	rows = list(employees or [])
+	parent = list(range(len(rows)))
+
+	def find(index):
+		while parent[index] != index:
+			parent[index] = parent[parent[index]]
+			index = parent[index]
+		return index
+
+	def union(left, right):
+		left_root, right_root = find(left), find(right)
+		if left_root != right_root:
+			parent[right_root] = left_root
+
 	for index, row in enumerate(rows):
-		if index in used:
-			continue
-		bucket = [row]
 		for other_index in range(index + 1, len(rows)):
 			other = rows[other_index]
 			if row.get("company") != other.get("company"):
 				continue
 			if names_conflict(row.get("employee_name"), other.get("employee_name")):
-				bucket.append(other)
-				used.add(other_index)
-		if len(bucket) > 1:
-			groups.append(bucket)
-			used.add(index)
-	return groups
+				union(index, other_index)
+	buckets = {}
+	for index, row in enumerate(rows):
+		buckets.setdefault(find(index), []).append(row)
+	return [bucket for bucket in buckets.values() if len(bucket) > 1]
 
 
 def _month_start(year, month):
@@ -291,8 +308,11 @@ def ranges_overlap(left_from, left_to, right_from, right_to):
 
 
 def regular_overlap_blocks(other_run_type):
-	"""13th-month and Special vouchers do not block a regular payroll run."""
-	return canonical_run_type(other_run_type) == RUN_REGULAR
+	"""13th-month and Special vouchers do not block a regular payroll run.
+
+	Unclassified Review rows do. They occupy the dates until someone classifies them.
+	"""
+	return canonical_run_type(other_run_type) in (RUN_REGULAR, RUN_REVIEW)
 
 
 def recompute_allowed(docstatus, run_type, engine):
@@ -500,7 +520,8 @@ def project_employee(
 				"taxable_excess": excess,
 			})
 	else:
-		withholding = marginal_withholding(brackets, ytd_taxable, excess)
+		prior_taxable = sum((_dec(voucher.get("taxable_income")) for voucher in prior_rows), Decimal("0"))
+		withholding = marginal_withholding(brackets, _dec(ytd_taxable) + prior_taxable, excess)
 		if withholding is None:
 			warnings.append({"code": "missing_tax_table", "severity": "blocking"})
 			withholding = 0.0

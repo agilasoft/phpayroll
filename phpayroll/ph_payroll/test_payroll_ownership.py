@@ -18,6 +18,7 @@ from phpayroll.ph_payroll.payroll_ownership import CANONICAL_PAYROLL_DOCTYPES
 from phpayroll.ph_payroll.thirteenth_month_calc import (
 	RUN_13TH,
 	RUN_REGULAR,
+	RUN_REVIEW,
 	RUN_SPECIAL,
 	duplicate_employee_groups,
 	generation_decision,
@@ -25,6 +26,7 @@ from phpayroll.ph_payroll.thirteenth_month_calc import (
 	is_legacy_regular_run_type,
 	legacy_contribution_run_type_sql,
 	legacy_regular_run_type_sql,
+	regular_period_occupied_sql,
 	marginal_withholding,
 	outstanding_gross,
 	project_employee,
@@ -209,6 +211,13 @@ class TestEntitlementMath(unittest.TestCase):
 		])
 		self.assertEqual(len(groups), 1)
 		self.assertEqual({row["name"] for row in groups[0]}, {"EMP-1", "EMP-2"})
+		chained = duplicate_employee_groups([
+			{"name": "A", "employee_name": "Ana Cruz", "company": "Employer A"},
+			{"name": "C", "employee_name": "Ana Maria Santos Cruz", "company": "Employer A"},
+			{"name": "B", "employee_name": "Ana Maria Cruz", "company": "Employer A"},
+		])
+		self.assertEqual(len(chained), 1)
+		self.assertEqual({row["name"] for row in chained[0]}, {"A", "B", "C"})
 
 	def test_zero_earnings(self):
 		row = project([])
@@ -231,6 +240,28 @@ class TestEntitlementMath(unittest.TestCase):
 		self.assertEqual(row["withholding"], 1500)
 		self.assertEqual(row["estimated_net"], 98500)
 		self.assertEqual(marginal_withholding(TRAIN_BRACKETS, 250000, 10000), 1500)
+
+	def test_later_payment_uses_prior_taxable_excess(self):
+		prior = {
+			"name": "P",
+			"docstatus": 1,
+			"run_type": "13th Month",
+			"date_from": "2026-01-01",
+			"date_to": "2026-06-30",
+			"thirteenth_month_pay": 10000,
+			"taxable_income": 10000,
+			"net_pay": 10000,
+		}
+		row = project(
+			[voucher("V", 1200000)],
+			prior=[prior],
+			tax_enabled=True,
+			brackets=TRAIN_BRACKETS,
+			ytd_taxable=240000,
+		)
+		self.assertEqual(row["outstanding_gross"], 90000)
+		self.assertEqual(row["taxable_excess"], 10000)
+		self.assertEqual(row["withholding"], 1500)
 
 	def test_preview_is_stable(self):
 		vouchers = [voucher("V", 144000)]
@@ -263,6 +294,7 @@ class TestSafetyDecisions(unittest.TestCase):
 			self.assertTrue(is_legacy_regular_run_type(value))
 		self.assertFalse(is_legacy_regular_run_type("13th Month"))
 		self.assertFalse(is_legacy_regular_run_type("Special"))
+		self.assertFalse(is_legacy_regular_run_type("Review"))
 		regular_sql = legacy_regular_run_type_sql("run_type")
 		self.assertIn("run_type = ''", regular_sql)
 		self.assertIn("IS NULL", regular_sql)
@@ -275,6 +307,9 @@ class TestSafetyDecisions(unittest.TestCase):
 		self.assertFalse(regular_overlap_blocks(RUN_SPECIAL))
 		self.assertTrue(regular_overlap_blocks(RUN_REGULAR))
 		self.assertTrue(regular_overlap_blocks(""))
+		self.assertTrue(regular_overlap_blocks(RUN_REVIEW))
+		self.assertIn("'Review'", regular_period_occupied_sql("run_type"))
+		self.assertNotIn("Review", legacy_regular_run_type_sql("run_type"))
 
 	def test_preview_function_does_not_write(self):
 		source = Path(__file__).resolve().parents[1].joinpath(
@@ -296,10 +331,17 @@ class TestMigrationClassification(unittest.TestCase):
 		self.assertEqual(decision["run_type"], "Regular")
 
 	def test_populated_run_type_is_preserved(self):
-		for run_type in ("Regular", "13th Month", "Special"):
-			decision = classify_historical_voucher("legacy name", run_type, thirteenth_month_pay=99)
+		for run_type in ("13th Month", "Special", "Review"):
+			decision = classify_historical_voucher("legacy name", run_type, total_basic_pay=15000)
 			self.assertEqual(decision["action"], "preserve")
 			self.assertEqual(decision["run_type"], run_type)
+		regular = classify_historical_voucher("legacy name", "Regular", total_basic_pay=15000)
+		self.assertEqual(regular["action"], "preserve")
+
+	def test_defaulted_regular_with_thirteenth_evidence_is_corrected(self):
+		decision = classify_historical_voucher("legacy name", "Regular", thirteenth_month_pay=12000)
+		self.assertEqual(decision["action"], "set")
+		self.assertEqual(decision["run_type"], "13th Month")
 
 	def test_thirteenth_month_evidence_is_not_marked_regular(self):
 		decision = classify_historical_voucher("EMP 2026-12-15", "", thirteenth_month_pay=12000)
@@ -310,6 +352,7 @@ class TestMigrationClassification(unittest.TestCase):
 			"EMP 2026-12-15", "", thirteenth_month_pay=12000, total_basic_pay=1000
 		)
 		self.assertEqual(decision["action"], "review")
+		self.assertEqual(decision["run_type"], "Review")
 
 	def test_second_pass_does_not_reclassify(self):
 		first = classify_historical_voucher("EMP 2026-11-30", "")

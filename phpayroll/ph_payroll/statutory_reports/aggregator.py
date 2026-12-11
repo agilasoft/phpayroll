@@ -92,8 +92,24 @@ def _add_slip(totals, slip):
 	return totals
 
 
+def _voucher_belongs_in_period(voucher, start, end):
+	"""Regular payroll overlaps the filing period. 13th-month pay is counted once, in the month of date_to."""
+	from frappe.utils import getdate
+
+	run_type = voucher.get("run_type") or "Regular"
+	if run_type == "Review":
+		return False
+	paid_on = getdate(voucher.get("date_to"))
+	if run_type == "13th Month":
+		return bool(paid_on) and getdate(start) <= paid_on <= getdate(end)
+	opened = getdate(voucher.get("date_from"))
+	return bool(opened and paid_on) and opened <= getdate(end) and paid_on >= getdate(start)
+
+
 def _add_voucher(totals, voucher):
 	run_type = voucher.get("run_type") or "Regular"
+	if run_type == "Review":
+		return totals
 	if run_type == "13th Month":
 		pay = flt(voucher.get("thirteenth_month_pay") or voucher.get("net_pay"))
 		totals.thirteenth += pay
@@ -168,7 +184,12 @@ def aggregate_employees(company, year, month=None, branch=None):
 
 	vouchers_by_employee: dict[str, list] = {}
 	if has_payroll_voucher:
-		vfilters = {"employee": ["in", emp_names], "date_from": ["<=", end], "date_to": [">=", start]}
+		vfilters = {
+			"employee": ["in", emp_names],
+			"docstatus": 1,
+			"date_from": ["<=", end],
+			"date_to": [">=", start],
+		}
 		if branch:
 			vfilters["branch"] = branch
 		for voucher in frappe.get_all(
@@ -176,6 +197,8 @@ def aggregate_employees(company, year, month=None, branch=None):
 			filters=vfilters,
 			fields=[
 				"employee",
+				"date_from",
+				"date_to",
 				"total_basic_pay",
 				"total_overtime_pay",
 				"total_holiday_pay",
@@ -197,6 +220,8 @@ def aggregate_employees(company, year, month=None, branch=None):
 				"thirteenth_month_pay",
 			],
 		):
+			if not _voucher_belongs_in_period(voucher, start, end):
+				continue
 			vouchers_by_employee.setdefault(voucher.employee, []).append(voucher)
 
 	rows = []

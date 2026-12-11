@@ -30,6 +30,14 @@ function open_thirteenth_month_dialog(listview, allow_generate) {
 				label: __("All branches of this employer"),
 			},
 			{
+				fieldname: "company",
+				fieldtype: "Link",
+				label: __("Company"),
+				options: "Company",
+				depends_on: "eval:doc.all_branches",
+				mandatory_depends_on: "eval:doc.all_branches",
+			},
+			{
 				fieldname: "branch",
 				fieldtype: "Link",
 				label: __("Reporting Branch"),
@@ -46,6 +54,7 @@ function open_thirteenth_month_dialog(listview, allow_generate) {
 					date_from: values.date_from,
 					date_to: values.date_to,
 					branch: values.all_branches ? null : values.branch,
+					company: values.all_branches ? values.company : null,
 					entitlement_year: values.entitlement_year,
 				},
 				callback: function (response) {
@@ -77,6 +86,7 @@ function show_thirteenth_month_preview(listview, preview, values, allow_generate
 							date_from: values.date_from,
 							date_to: values.date_to,
 							branch: values.all_branches ? null : values.branch,
+							company: values.all_branches ? values.company : null,
 							entitlement_year: values.entitlement_year,
 							confirmed: 1,
 						},

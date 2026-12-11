@@ -106,7 +106,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Run Type",
-   "options": "Regular\n13th Month\nSpecial",
+   "options": "Regular\n13th Month\nSpecial\nReview",
    "reqd": 1
   },
   {

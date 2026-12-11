@@ -81,8 +81,9 @@ def _regular_provider():
 		except Exception as exc:
 			last_error = exc
 			continue
-		if hasattr(module, "populate_regular_voucher"):
+		if hasattr(module, "populate_regular_voucher") and hasattr(module, "run_regular_payroll"):
 			return module
+		last_error = "{0} does not provide both regular payroll entry points".format(path)
 	frappe.throw(_("The configured regular payroll provider could not be loaded: {0}").format(last_error))
 
 
@@ -94,7 +95,7 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 	if dry_run:
 		return preview_payroll(date_from, date_to, branch)
 	provider = _regular_provider()
-	if provider and hasattr(provider, "run_regular_payroll"):
+	if provider:
 		return provider.run_regular_payroll(date_from, date_to, branch)
 
 	frappe.msgprint(
@@ -108,6 +109,8 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 		voucher = get_or_create_payroll_voucher(employee.name, date_from, date_to, branch, RUN_TYPE_REGULAR)
 
 		if not voucher or cint(voucher.docstatus) != 0:
+			continue
+		if (voucher.run_type or RUN_TYPE_REGULAR) != RUN_TYPE_REGULAR:
 			continue
 		populate_items(voucher)
 		voucher.save(ignore_permissions=True)
@@ -197,15 +200,21 @@ def recompute_payroll_voucher(voucher_name):
 
 
 @frappe.whitelist()
-def preview_13th_month(date_from, date_to, branch=None, entitlement_year=None):
+def preview_13th_month(date_from, date_to, branch=None, entitlement_year=None, company=None):
     """Read-only entitlement preview. Does not insert, update, or submit."""
     from phpayroll.ph_payroll.thirteenth_month_run import preview_13th_month as build_preview
 
-    return build_preview(date_from, date_to, branch=branch or None, entitlement_year=entitlement_year)
+    return build_preview(
+        date_from,
+        date_to,
+        branch=branch or None,
+        entitlement_year=entitlement_year,
+        company=company or None,
+    )
 
 
 @frappe.whitelist()
-def run_13th_month(date_from, date_to, branch=None, entitlement_year=None, confirmed=0):
+def run_13th_month(date_from, date_to, branch=None, entitlement_year=None, confirmed=0, company=None):
     from phpayroll.ph_payroll.thirteenth_month_run import generate_13th_month
 
     if not cint(confirmed):
@@ -215,15 +224,16 @@ def run_13th_month(date_from, date_to, branch=None, entitlement_year=None, confi
         date_to,
         branch=branch or None,
         entitlement_year=entitlement_year,
+        company=company or None,
     )
     return result
 
 
 def _run_type_clause(run_type):
     if run_type == RUN_TYPE_REGULAR:
-        from phpayroll.ph_payroll.thirteenth_month_calc import legacy_regular_run_type_sql
+        from phpayroll.ph_payroll.thirteenth_month_calc import regular_period_occupied_sql
 
-        return legacy_regular_run_type_sql("run_type")
+        return regular_period_occupied_sql("run_type")
     return "run_type = %(run_type)s"
 
 

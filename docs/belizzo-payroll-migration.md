@@ -55,11 +55,11 @@ Belizzo no longer contains JSON for the eleven DocTypes above. Python controller
 PH Payroll:
 
 - `before_migrate` points an existing shared DocType at module PH Payroll without changing `modified`.
-- The same hook snapshots `tabDocPerm`. The post-model-sync patch restores that snapshot when the DocType already had permissions, so Belizzo Staff, Supervisor, and Manager are not replaced by Payroll Staff, Supervisor, and Manager. A new site with no prior permissions keeps the PH Payroll JSON permissions. This patch does not grant any new role.
+- The same hook snapshots `tabDocPerm`. `after_migrate` restores that snapshot on every migrate, after schema sync, when the DocType already had permissions. Belizzo Staff, Supervisor, and Manager are not replaced by Payroll Staff, Supervisor, and Manager. A new site with no prior permissions keeps the PH Payroll JSON permissions. An administrator change made after a migrate is snapshotted on the next migrate and restored after sync. This does not grant any new role.
 - `phpayroll.patches.claim_canonical_payroll_schema` is `[post_model_sync]`. The older `set_payroll_voucher_run_type_default` patch is unchanged and is not expected to run again.
 - Preview 13th Month and Run 13th Month are on the PH Payroll list view.
 - Print format `PH Payroll Voucher` renders a 13th-month payslip separately from a regular payslip.
-- Statutory contribution queries treat a blank `run_type` as Regular or Special and exclude `13th Month`. The annual filing aggregator adds 13th-month pay to the 13th-month and gross totals and does not add it to basic pay or SSS, PhilHealth, or Pag-IBIG.
+- Statutory contribution queries treat a blank `run_type` as Regular or Special and exclude `13th Month` and `Review`. Submitted 13th-month pay is added to filing totals once, in the period that contains `date_to`, and is not added to basic pay or SSS, PhilHealth, or Pag-IBIG. Draft and cancelled vouchers are not included.
 
 `phpayroll/scripts/check_duplicate_payroll_doctypes.py` fails when Belizzo again ships one of the canonical DocType JSON files or a Payroll Voucher list-view registration. `.github/workflows/payroll-doctype-ownership.yml` runs that check and the unit tests.
 
@@ -69,7 +69,7 @@ These are the existing PH Payroll definitions, not new field types.
 
 Payroll Voucher:
 
-- `run_type` Select: Regular, 13th Month, Special. Default Regular. Required. Shown in the list and as a standard filter.
+- `run_type` Select: Regular, 13th Month, Special, Review. Default Regular. Required. Shown in the list and as a standard filter. `Review` means the migration could not classify the voucher. It is not regular pay and not a 13th-month payment.
 - `thirteenth_month_pay` Currency, read only, shown in the list, visible when Run Type is 13th Month.
 - `total_night_diff_pay` Currency, read only.
 - `deductions_section` Section Break.
@@ -94,19 +94,21 @@ Existing rows keep their names. New Payroll Vouchers use `{employee}-{date_to}-{
 3. Require `Payroll Voucher.deductions` to point at Payroll Voucher Deductions.
 4. Require the physical columns listed above. If any column is missing, the patch throws and migrate fails.
 5. Snapshot voucher counts, basic pay, overtime, holiday pay, incentive, cash advance, net pay, Payroll Item count, deduction count, deduction `amount` sum, and orphan deduction parents.
-6. Classify each voucher. Update only `run_type`, and only when it is blank.
+6. Classify each voucher. Update only `run_type`. A blank row can become Regular, 13th Month, Special, or Review. A row that schema sync already filled with the Regular default is corrected only when 13th-month or Special evidence contradicts it.
 7. Compare the snapshot. Any change in counts or financial sums throws.
 8. Print the classification summary, including every voucher left for review.
 
 Classification:
 
-- Regular, 13th Month, or Special already stored: leave it.
-- Any other non-empty run type: leave it and report it.
-- Blank, with both 13th-month pay and regular earnings: leave it and report it.
+- 13th Month, Special, or Review already stored: leave it.
+- Regular already stored, with no 13th-month pay and no Special or 13th-month name: leave it. This covers historical regular payroll after the schema default fills the new column.
+- Regular already stored, with 13th-month pay and no regular earnings, or a 13th-month name and no regular earnings: set 13th Month. A Special name and no 13th-month pay sets Special.
+- Any other unsupported run type: set Review and report it.
+- Blank or defaulted Regular, with both 13th-month pay and regular earnings: set Review and report it. Do not treat it as Regular.
 - Blank, with 13th-month pay and no regular earnings, or a 13th-month name and no regular earnings: set 13th Month.
 - Blank, with a Special name and no 13th-month pay: set Special.
 - Blank, with no 13th-month or Special evidence: set Regular. This is the historical Belizzo voucher. The previous production count was about 1,319 vouchers; that was an investigation figure, not a number this patch expects.
-- A second run sees the stored run type and preserves it.
+- A second run sees the stored run type and preserves it, including Review.
 
 The patch does not rename, cancel, amend, recompute, or rebuild deductions from cash advances. Orphan deduction rows are reported and kept. Hidden `amount` values stay in the column once the DocField is restored.
 
@@ -126,11 +128,13 @@ For one employee and one employer:
 - Outstanding gross is the gross entitlement minus submitted 13th-month payments whose `date_to` falls in the entitlement year.
 - The reporting branch chooses the payment group. Earnings from every branch of that employer are included. Earnings tagged with another branch company are excluded and block generation until someone reviews them.
 - Separated employees with earnings are included and flagged. A prior 13th-month payment on a separated employee is flagged as possible final pay. The outstanding amount is still reduced by that payment.
-- Employees with the same or reordered name inside one company are flagged. They are not merged, and drafts are not created for them.
+- Employees with the same or reordered name inside one company are flagged, including a chain where A matches B and B matches C. They are not merged, and drafts are not created for them.
 - Overlapping regular vouchers block generation for that employee.
 - Another draft 13th-month voucher in the same year, for a different accrual period, blocks generation.
 - A draft for the same accrual period is updated in place.
-- A submitted voucher for the same accrual period is not replaced. If money remains, the preview says so. A further partial payment needs a later Accrual To, or an amendment of the submitted voucher.
+- A submitted voucher for the same accrual period is not replaced. If money remains, the preview says so. A further partial payment needs a later Accrual To, or an amendment of the submitted voucher. The entitlement year must be the year of Accrual To, because prior payments are matched on that year.
+- When a same-period draft is no longer payable because the entitlement is settled or a submitted voucher already covers the period, generation sets that draft's 13th-month pay, tax, and net pay to zero. It does not delete the draft and does not touch a submitted voucher.
+- Recompute of one voucher writes amounts only when the decision is to create or update a draft. A blocking warning leaves the voucher unchanged.
 - Missing employed months are warnings. They do not invent earnings.
 - Zero eligible earnings produce no voucher.
 
@@ -142,13 +146,13 @@ Presidential Decree No. 851 requires 13th-month pay of one twelfth of basic sala
 
 The ceiling used for withholding is PH Payroll Settings `thirteenth_month_cap` when it is greater than zero, otherwise 90,000. This migration does not change that field. Other benefits that are not 13th-month vouchers are not in the exemption pool. If those benefits exist, the taxable excess can be understated and must be reviewed before filing.
 
-When income tax is disabled, withholding is zero and a taxable excess is a warning. When income tax is enabled, withholding is the marginal annual tax on the excess using the active Annual Tax Table and year-to-date taxable income from submitted regular and special vouchers. Minimum-wage and tax-exempt flags produce zero withholding and a warning when an excess exists. A missing tax table blocks generation when tax is enabled and there is an excess.
+When income tax is disabled, or the withholding method is Manual Only, withholding is zero and a taxable excess is a warning. When income tax is enabled, withholding is the marginal annual tax on the excess. The year-to-date base is submitted regular and special taxable income plus taxable income already recognized on submitted 13th-month vouchers for that year. The tax table is the employee's annual tax table, then the Payroll Settings default, then the only active table. Several active tables and no default block that employee. Minimum-wage and tax-exempt flags produce zero withholding and a warning when an excess exists.
 
 13th-month vouchers do not calculate SSS, PhilHealth, or Pag-IBIG. Those contributions are not due on 13th-month pay under the regular monthly tables used by this payroll.
 
 ## Permissions
 
-Preview requires Payroll Voucher read. Generation requires Payroll Voucher create. A branch user permission is enforced. All-branch preview is rejected when the user is restricted to specific branches. Guest calls are rejected.
+Preview requires Payroll Voucher read. Generation requires Payroll Voucher create. A branch user permission is enforced. All-branch preview requires a Company, so employees of different employers are not combined, and it is rejected when the user is restricted to specific branches. Guest calls are rejected. A registered regular-payroll provider must supply both the line calculator and the run entry point. If that module cannot be loaded, regular payroll stops instead of using the generic engine.
 
 Belizzo regular payroll still saves with `ignore_permissions` after a Payroll Voucher write check. Belizzo Staff has write but not create, and that is how regular runs already work. 13th-month generation does not use that bypass. Staff cannot generate 13th-month vouchers unless an administrator grants create. This migration does not grant that permission.
 

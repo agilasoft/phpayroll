@@ -22,8 +22,10 @@ from phpayroll.ph_payroll.thirteenth_month_calc import (
 )
 
 
-def preview_13th_month(date_from, date_to, branch=None, entitlement_year=None, only_employee=None):
-	context = _load_context(date_from, date_to, branch, entitlement_year, only_employee=only_employee)
+def preview_13th_month(date_from, date_to, branch=None, entitlement_year=None, only_employee=None, company=None):
+	context = _load_context(
+		date_from, date_to, branch, entitlement_year, only_employee=only_employee, company=company
+	)
 	rows = _project_context(context)
 	summary = summarize_preview(rows)
 	return {
@@ -44,15 +46,16 @@ def preview_13th_month(date_from, date_to, branch=None, entitlement_year=None, o
 	}
 
 
-def generate_13th_month(date_from, date_to, branch=None, entitlement_year=None):
+def generate_13th_month(date_from, date_to, branch=None, entitlement_year=None, company=None):
 	_require_voucher_permission("create")
-	context = _load_context(date_from, date_to, branch, entitlement_year)
+	context = _load_context(date_from, date_to, branch, entitlement_year, company=company)
 	if not context["enabled"]:
 		frappe.throw(_("Enable 13th month in Payroll Settings."))
 	rows = _project_context(context)
 	frappe.db.savepoint("ph_13th_batch")
 	created = []
 	updated = []
+	zeroed = []
 	skipped = []
 	try:
 		for row in rows:
@@ -62,6 +65,7 @@ def generate_13th_month(date_from, date_to, branch=None, entitlement_year=None):
 			elif outcome["action"] == "update_draft":
 				updated.append(outcome["voucher"])
 			else:
+				zeroed.extend(outcome.get("zeroed") or [])
 				skipped.append(outcome)
 	except Exception:
 		frappe.db.rollback(save_point="ph_13th_batch")
@@ -69,6 +73,7 @@ def generate_13th_month(date_from, date_to, branch=None, entitlement_year=None):
 	return {
 		"created": created,
 		"updated": updated,
+		"zeroed": zeroed,
 		"skipped": skipped,
 		"count": len(created) + len(updated),
 	}
@@ -97,6 +102,11 @@ def populate_13th_month_voucher(voucher):
 			break
 	if not match:
 		frappe.throw(_("No 13th-month projection was found for this employee."))
+	if match["decision"] not in ("create_draft", "update_draft"):
+		blocked = ", ".join(
+			warning.get("code") for warning in match["warnings"] if warning.get("severity") == "blocking"
+		) or match["decision"]
+		frappe.throw(_("13th-month recompute did not change this voucher: {0}").format(blocked))
 	_write_amounts(voucher, match)
 	return match
 
@@ -134,13 +144,36 @@ def _apply_employee(row, context):
 		_write_amounts(document, row)
 		document.save()
 		return {"action": "update_draft", "voucher": document.name, "employee": row["employee"]}
+	zeroed = []
+	if decision in ("skip_settled", "skip_duplicate_period"):
+		zeroed = _zero_stale_drafts(drafts)
 	return {
 		"action": decision,
 		"employee": row["employee"],
 		"employee_name": row["employee_name"],
 		"warnings": row["warnings"],
 		"outstanding_gross": row["outstanding_gross"],
+		"zeroed": zeroed,
 	}
+
+
+def _zero_stale_drafts(names):
+	"""A draft left at the old amount could still be submitted after the entitlement is settled."""
+	cleared = {
+		"outstanding_gross": 0,
+		"taxable_excess": 0,
+		"withholding": 0,
+		"estimated_net": 0,
+	}
+	zeroed = []
+	for name in names or []:
+		document = frappe.get_doc("Payroll Voucher", name)
+		if cint(document.docstatus) != 0 or canonical_run_type(document.run_type) != RUN_13TH:
+			continue
+		_write_amounts(document, cleared)
+		document.save()
+		zeroed.append(document.name)
+	return zeroed
 
 
 def _write_amounts(voucher, row):
@@ -193,7 +226,7 @@ def _locked_period_vouchers(employee, date_from, date_to):
 	)
 
 
-def _load_context(date_from, date_to, branch, entitlement_year, only_employee=None):
+def _load_context(date_from, date_to, branch, entitlement_year, only_employee=None, company=None):
 	_require_voucher_permission("read")
 	if not date_from or not date_to:
 		frappe.throw(_("Accrual From and Accrual To are required."))
@@ -202,17 +235,30 @@ def _load_context(date_from, date_to, branch, entitlement_year, only_employee=No
 	if accrual_from > accrual_to:
 		frappe.throw(_("Accrual From cannot be after Accrual To."))
 	year = int(entitlement_year or accrual_to.year)
+	if year != accrual_to.year:
+		frappe.throw(
+			_("Entitlement year must be the year of Accrual To. Prior 13th-month payments are matched to that year.")
+		)
 	if only_employee:
 		if branch:
 			_assert_branch_allowed(branch)
-		company = frappe.db.get_value("Employee", only_employee, "company")
+		employee_company = frappe.db.get_value("Employee", only_employee, "company")
+		if company and employee_company and company != employee_company:
+			frappe.throw(_("Employee {0} belongs to {1}, not {2}.").format(only_employee, employee_company, company))
+		company = employee_company
 	elif branch:
 		_assert_branch_allowed(branch)
-		company = _resolve_company(branch)
+		resolved = _resolve_company(branch)
+		if company and resolved and company != resolved:
+			frappe.throw(_("Branch {0} belongs to {1}, not {2}.").format(branch, resolved, company))
+		company = resolved
 	else:
+		if not company:
+			frappe.throw(_("Select the employer when previewing all branches."))
+		if not frappe.db.exists("Company", company):
+			frappe.throw(_("Company {0} was not found.").format(company))
 		if _restricted_branches() is not None:
 			frappe.throw(_("Select a branch. This user cannot preview every branch."))
-		company = _resolve_company(branch)
 
 	enabled, include_special, components = _thirteenth_month_settings()
 	if not enabled:
@@ -251,7 +297,6 @@ def _load_context(date_from, date_to, branch, entitlement_year, only_employee=No
 		"unassigned_excluded": unassigned,
 		"exemption": _exemption_ceiling(),
 		"tax_enabled": _tax_enabled(),
-		"brackets": _tax_brackets(),
 		"is_mwe_field": _employee_has_field("is_mwe"),
 		"exempt_field": _employee_has_field("withholding_tax_exempt"),
 	}
@@ -280,7 +325,7 @@ def _project_context(context):
 				components=context["components"],
 				exemption=context["exemption"],
 				tax_enabled=context["tax_enabled"],
-				brackets=context["brackets"],
+				brackets=_tax_brackets_for_employee(employee) if context["tax_enabled"] else [],
 				ytd_taxable=ytd_taxable,
 				is_mwe=is_mwe,
 				duplicate_ids=duplicates.get(employee.name),
@@ -423,7 +468,7 @@ def _employee_list_fields():
 		"relieving_date",
 	]
 	meta = frappe.get_meta("Employee")
-	for field in ("is_mwe", "withholding_tax_exempt"):
+	for field in ("is_mwe", "withholding_tax_exempt", "annual_tax_table"):
 		if meta.has_field(field):
 			fields.append(field)
 	return fields
@@ -495,19 +540,25 @@ def _exemption_ceiling():
 def _tax_enabled():
 	if not frappe.db.exists("DocType", "Payroll Settings"):
 		return False
-	return bool(cint(frappe.db.get_single_value("Payroll Settings", "income_tax_enabled")))
+	if not cint(frappe.db.get_single_value("Payroll Settings", "income_tax_enabled")):
+		return False
+	method = frappe.db.get_single_value("Payroll Settings", "withholding_method") or ""
+	return method != "Manual_Only"
 
 
-def _tax_brackets():
+def _tax_brackets_for_employee(employee):
+	from phpayroll.ph_payroll.doctype.payroll_settings.payroll_settings import get_withholding_config
+	from phpayroll.ph_payroll.tax.withholding import resolve_annual_tax_table
+
 	if not frappe.db.exists("DocType", "Annual Tax Table"):
 		return []
-	name = frappe.db.get_value("Annual Tax Table", {"active": 1}, "name")
-	if not name:
+	try:
+		table = resolve_annual_tax_table(employee, get_withholding_config().get("default_tax_table"))
+	except frappe.ValidationError:
 		return []
-	document = frappe.get_doc("Annual Tax Table", name)
 	return [
 		{"from": row.get("from"), "to": row.get("to"), "fixed": row.fixed, "rate": row.rate}
-		for row in document.items
+		for row in table.items
 	]
 
 

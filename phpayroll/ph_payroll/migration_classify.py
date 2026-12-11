@@ -13,7 +13,8 @@ from __future__ import unicode_literals
 RUN_REGULAR = "Regular"
 RUN_13TH = "13th Month"
 RUN_SPECIAL = "Special"
-KNOWN_RUN_TYPES = (RUN_REGULAR, RUN_13TH, RUN_SPECIAL)
+RUN_REVIEW = "Review"
+KNOWN_RUN_TYPES = (RUN_REGULAR, RUN_13TH, RUN_SPECIAL, RUN_REVIEW)
 
 
 def _text(value):
@@ -54,16 +55,16 @@ def classify_historical_voucher(
 	Financial fields are inputs only. The result never proposes an amount change.
 	"""
 	existing = _text(run_type)
-	if existing in KNOWN_RUN_TYPES:
+	if existing in (RUN_13TH, RUN_SPECIAL, RUN_REVIEW):
 		return {
 			"action": "preserve",
 			"run_type": existing,
 			"reason": "run_type is already set",
 		}
-	if existing and existing not in KNOWN_RUN_TYPES:
+	if existing and existing not in (RUN_REGULAR, ""):
 		return {
 			"action": "review",
-			"run_type": existing,
+			"run_type": RUN_REVIEW,
 			"reason": "run_type {0} is not a supported value".format(existing),
 		}
 
@@ -85,19 +86,19 @@ def classify_historical_voucher(
 	if has_thirteenth and has_regular:
 		return {
 			"action": "review",
-			"run_type": "",
+			"run_type": RUN_REVIEW,
 			"reason": "both 13th-month pay and regular earnings are populated",
 		}
 	if has_thirteenth and hint == RUN_REGULAR:
 		return {
 			"action": "review",
-			"run_type": "",
+			"run_type": RUN_REVIEW,
 			"reason": "name marks Regular but 13th-month pay is populated",
 		}
 	if hint == RUN_13TH and has_regular:
 		return {
 			"action": "review",
-			"run_type": "",
+			"run_type": RUN_REVIEW,
 			"reason": "name marks 13th Month but regular earnings are populated",
 		}
 	if has_thirteenth or hint == RUN_13TH:
@@ -113,6 +114,12 @@ def classify_historical_voucher(
 			"reason": "name marks Special and 13th-month pay is empty",
 		}
 	if hint in (None, RUN_REGULAR) and not has_thirteenth:
+		if existing == RUN_REGULAR:
+			return {
+				"action": "preserve",
+				"run_type": RUN_REGULAR,
+				"reason": "Regular has no contradictory 13th-month or Special evidence",
+			}
 		return {
 			"action": "set",
 			"run_type": RUN_REGULAR,
@@ -120,6 +127,6 @@ def classify_historical_voucher(
 		}
 	return {
 		"action": "review",
-		"run_type": "",
+		"run_type": RUN_REVIEW,
 		"reason": "historical voucher could not be classified",
 	}

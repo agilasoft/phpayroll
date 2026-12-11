@@ -143,6 +143,7 @@ def _classify_run_types():
 		"set_regular": 0,
 		"set_13th": 0,
 		"set_special": 0,
+		"set_review": 0,
 		"review": [],
 		"prerequisites_failed": False,
 		"message": "",
@@ -163,12 +164,25 @@ def _classify_run_types():
 			continue
 		if decision["action"] == "review":
 			summary["review"].append({"name": row.name, "reason": decision["reason"]})
+			if (row.run_type or "") != "Review":
+				frappe.db.sql(
+					"""
+					UPDATE `tabPayroll Voucher`
+					SET run_type = 'Review'
+					WHERE name = %s AND IFNULL(run_type, '') IN ('', 'Regular')
+					""",
+					row.name,
+				)
+				summary["set_review"] += 1
+			continue
+		if (row.run_type or "") == decision["run_type"]:
+			summary["preserved"] += 1
 			continue
 		frappe.db.sql(
 			"""
 			UPDATE `tabPayroll Voucher`
 			SET run_type = %s
-			WHERE name = %s AND IFNULL(run_type, '') = ''
+			WHERE name = %s AND IFNULL(run_type, '') IN ('', 'Regular')
 			""",
 			(decision["run_type"], row.name),
 		)
@@ -188,6 +202,7 @@ def _print_summary(summary, baseline):
 	print("  set Regular: {0}".format(summary["set_regular"]))
 	print("  set 13th Month: {0}".format(summary["set_13th"]))
 	print("  set Special: {0}".format(summary["set_special"]))
+	print("  set Review: {0}".format(summary["set_review"]))
 	print("  needs review: {0}".format(len(summary["review"])))
 	for row in summary["review"]:
 		print("    review {0}: {1}".format(row["name"], row["reason"]))

@@ -27,6 +27,9 @@ def after_migrate():
 	from frappe.modules.utils import sync_customizations
 
 	from phpayroll.ph_payroll.hrms_setup import setup_hrms_overlay
+	from phpayroll.ph_payroll.payroll_ownership import restore_standard_permissions
+
+	restore_standard_permissions()
 
 	try:
 		sync_customizations("phpayroll")
