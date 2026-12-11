@@ -16,6 +16,25 @@ THIRTEENTH_MONTH_ITEM_FIELDS = frozenset({
     "basic_pay", "overtime_pay", "holiday_pay", "night_diff_pay", "incentive", "net_sales", "cash_advance",
 })
 
+# Regular and Special runs walk every day of the period with several queries per day.
+MAX_PAY_PERIOD_DAYS = 31
+
+
+def validate_pay_period(date_from, date_to):
+	"""Return (date_from, date_to) as dates; throw if the period is missing, inverted, or too long."""
+	start = getdate(date_from) if date_from else None
+	end = getdate(date_to) if date_to else None
+	if not start or not end:
+		frappe.throw(_("Please provide Date From and Date To."))
+	if end < start:
+		frappe.throw(_("Date To cannot be before Date From."))
+	if (end - start).days + 1 > MAX_PAY_PERIOD_DAYS:
+		frappe.throw(
+			_("Pay period cannot be longer than {0} days.").format(MAX_PAY_PERIOD_DAYS),
+			title=_("Pay Period Too Long"),
+		)
+	return start, end
+
 
 class PayrollVoucher(Document):
 	def validate(self):
@@ -58,6 +77,7 @@ def _assert_legacy_for_branch(branch):
 
 @frappe.whitelist()
 def run_payroll(date_from, date_to, branch, dry_run=False):
+	date_from, date_to = validate_pay_period(date_from, date_to)
 	dry_run = cint(dry_run)
 	_assert_legacy_for_branch(branch)
 	if dry_run:
@@ -88,6 +108,7 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 @frappe.whitelist()
 def preview_payroll(date_from, date_to, branch):
 	"""Compute payroll in memory per active employee; does not insert or update vouchers."""
+	date_from, date_to = validate_pay_period(date_from, date_to)
 	_assert_legacy_for_branch(branch)
 	frappe.flags.ignore_payroll_period_lock = True
 	try:
@@ -128,6 +149,7 @@ def recompute_payroll_voucher(voucher_name):
     if voucher.run_type == RUN_TYPE_13TH:
         populate_13th_month_voucher(voucher)
     else:
+        validate_pay_period(voucher.date_from, voucher.date_to)
         populate_items(voucher)
     voucher.save(ignore_permissions=True)
     frappe.msgprint(
@@ -443,8 +465,7 @@ def populate_items(voucher):
 
 def get_dates_between(start_date, end_date):
     dates = []
-    current_date = getdate(start_date)
-    end_date = getdate(end_date)
+    current_date, end_date = validate_pay_period(start_date, end_date)
     while current_date <= end_date:
         dates.append(current_date)
         current_date = add_days(current_date, 1)
