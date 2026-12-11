@@ -30,7 +30,12 @@ def after_migrate():
 	from phpayroll.ph_payroll.payroll_ownership import restore_standard_permissions
 
 	print("PH Payroll: Starting after_migrate hook...")
-	
+
+	from phpayroll.ph_payroll.role_hooks import repair_missing_role_names
+
+	repair_missing_role_names()
+	print("PH Payroll: Role names repaired")
+
 	restore_standard_permissions()
 	print("PH Payroll: Permissions restored")
 
