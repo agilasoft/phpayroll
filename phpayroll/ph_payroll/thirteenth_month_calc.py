@@ -16,7 +16,7 @@ the pay itself, including a proportional amount for employees who separate.
 from __future__ import unicode_literals
 
 from calendar import monthrange
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 RUN_REGULAR = "Regular"
@@ -118,12 +118,51 @@ def _day_is_current_cutoff(day, skip_dates, skip_span):
 	return False
 
 
+def _calendar_days(start, end):
+	if not start or not end or end < start:
+		return []
+	days = []
+	day = start
+	while day <= end:
+		days.append(day)
+		day += timedelta(days=1)
+	return days
+
+
+def _header_basic_outside_current(review, submitted_rows, window_start, window_end, skip_dates, skip_span):
+	"""Share of a header-only Review total for days this cutoff does not already pay.
+
+	The header covers the whole Review range. Days on the cutoff being calculated,
+	or on a submitted regular voucher, stay out of that share.
+	"""
+	start, end = as_date(review.get("date_from")), as_date(review.get("date_to"))
+	days = _calendar_days(start, end)
+	if not days:
+		return Decimal("0")
+	kept = 0
+	for day in days:
+		if window_start and day < window_start or window_end and day > window_end:
+			continue
+		if _day_is_current_cutoff(day, skip_dates, skip_span):
+			continue
+		if any(_date_in_row(day, other) for other in submitted_rows):
+			continue
+		kept += 1
+	if kept == 0:
+		return Decimal("0")
+	header = _dec(review.get("total_basic_pay"))
+	if kept == len(days):
+		return header
+	return header * Decimal(kept) / Decimal(len(days))
+
+
 def _review_basic_in_window(review, submitted_rows, window_start, window_end, skip_dates=None, skip_span=None):
 	"""Submitted Review basic that is not already on a submitted regular voucher.
 
 	A voucher that stays inside the window and does not overlap submitted payroll
-	or the cutoff being calculated uses its stored header. Otherwise item basic is
-	used. Days on the current cutoff are left to that voucher's own basic pay.
+	or the cutoff being calculated uses its stored header. Item rows are used
+	when the voucher crosses that cutoff. A header with no item rows keeps the
+	share of days the cutoff being calculated does not already include.
 	"""
 	start, end = as_date(review.get("date_from")), as_date(review.get("date_to"))
 	inside_window = True
@@ -135,8 +174,15 @@ def _review_basic_in_window(review, submitted_rows, window_start, window_end, sk
 	hits_current = _review_hits_current(review, skip_dates, skip_span)
 	if inside_window and not overlaps_submitted and not hits_current:
 		return _dec(review.get("total_basic_pay"))
+	items = review.get("items") or []
+	if not items:
+		if hits_current:
+			return _header_basic_outside_current(
+				review, submitted_rows, window_start, window_end, skip_dates, skip_span
+			)
+		return Decimal("0")
 	total = Decimal("0")
-	for item in review.get("items") or []:
+	for item in items:
 		day = as_date(item.get("date"))
 		if day is None:
 			continue

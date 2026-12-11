@@ -394,6 +394,31 @@ class TestSafetyDecisions(unittest.TestCase):
 		self.assertEqual(contribution_basic_amount(
 			[current_cutoff], "2026-06-01", "2026-06-30", skip_span=("2026-06-16", "2026-06-30")
 		), 4000)
+		header_only = {
+			"run_type": "Review",
+			"docstatus": 1,
+			"date_from": "2026-06-01",
+			"date_to": "2026-06-30",
+			"total_basic_pay": 30000,
+		}
+		self.assertEqual(contribution_basic_amount(
+			[header_only], "2026-06-01", "2026-06-30", skip_span=("2026-06-16", "2026-06-30")
+		), 15000)
+		self.assertEqual(contribution_basic_amount(
+			[header_only], "2026-06-01", "2026-06-30", skip_dates=["2026-06-16"]
+		), 29000)
+		self.assertEqual(contribution_basic_amount(
+			[{
+				"run_type": "Review",
+				"docstatus": 1,
+				"date_from": "2026-06-16",
+				"date_to": "2026-06-30",
+				"total_basic_pay": 10000,
+			}],
+			"2026-06-01",
+			"2026-06-30",
+			skip_span=("2026-06-16", "2026-06-30"),
+		), 0)
 
 	def test_unsupported_run_type_is_rewritten_to_review(self):
 		patch = Path(__file__).resolve().parents[1].joinpath(
