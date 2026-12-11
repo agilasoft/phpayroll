@@ -79,34 +79,84 @@ def legacy_regular_run_type_sql(column="run_type"):
 	return "({0} IS NULL OR {0} = '' OR {0} = 'Regular')".format(column)
 
 
-def contribution_basic_rows(rows):
-	"""Keep Review basic pay only when no regular voucher already covers those dates.
+def _docstatus(row):
+	value = row.get("docstatus")
+	if value is None:
+		return 1
+	return int(value)
 
-	A Review voucher occupies the period, so payroll does not create a replacement.
-	Its stored basic pay is the contribution basis unless a Regular, Special, or
-	blank voucher already covers the same dates.
+
+def _ranges_overlap(left, right):
+	left_start, left_end = as_date(left.get("date_from")), as_date(left.get("date_to"))
+	right_start, right_end = as_date(right.get("date_from")), as_date(right.get("date_to"))
+	if not all((left_start, left_end, right_start, right_end)):
+		return False
+	return left_start <= right_end and right_start <= left_end
+
+
+def _date_in_row(day, row):
+	start, end = as_date(row.get("date_from")), as_date(row.get("date_to"))
+	return bool(start and end and start <= day <= end)
+
+
+def _review_basic_in_window(review, submitted_rows, window_start, window_end):
+	"""Submitted Review basic that is not already on a submitted regular voucher.
+
+	A voucher that stays inside the window and does not overlap submitted payroll
+	uses its stored header. A partial overlap or a voucher that crosses the cutoff
+	uses item basic for the uncovered days inside the window.
 	"""
-	regular = []
-	review = []
+	start, end = as_date(review.get("date_from")), as_date(review.get("date_to"))
+	inside_window = True
+	if window_start and start and start < window_start:
+		inside_window = False
+	if window_end and end and end > window_end:
+		inside_window = False
+	overlaps_submitted = any(_ranges_overlap(review, other) for other in submitted_rows)
+	if inside_window and not overlaps_submitted:
+		return _dec(review.get("total_basic_pay"))
+	total = Decimal("0")
+	for item in review.get("items") or []:
+		day = as_date(item.get("date"))
+		if day is None:
+			continue
+		if start and day < start or end and day > end:
+			continue
+		if window_start and day < window_start or window_end and day > window_end:
+			continue
+		if any(_date_in_row(day, other) for other in submitted_rows):
+			continue
+		total += _dec(item.get("basic_pay"))
+	return total
+
+
+def contribution_basic_amount(rows, window_start=None, window_end=None):
+	"""Basic pay for the end-of-month contribution basis.
+
+	Regular, Special, and blank rows keep their stored totals, including drafts,
+	unless a submitted Review voucher overlaps them. Draft and cancelled Review
+	rows are ignored. Submitted Review basic is added for days that are not
+	already covered by a submitted regular voucher.
+	"""
+	window_start = as_date(window_start) if window_start else None
+	window_end = as_date(window_end) if window_end else None
+	reviews = []
+	others = []
 	for row in rows or []:
 		if (row.get("run_type") or "").strip() == RUN_REVIEW:
-			review.append(row)
-		else:
-			regular.append(row)
-
-	def covered(review_row):
-		start = as_date(review_row.get("date_from"))
-		end = as_date(review_row.get("date_to"))
-		if start is None or end is None:
-			return False
-		for other in regular:
-			other_start = as_date(other.get("date_from"))
-			other_end = as_date(other.get("date_to"))
-			if other_start and other_end and other_start <= end and other_end >= start:
-				return True
-		return False
-
-	return regular + [row for row in review if not covered(row)]
+			if _docstatus(row) == 1:
+				reviews.append(row)
+			continue
+		others.append(row)
+	submitted = [row for row in others if _docstatus(row) == 1]
+	total = Decimal("0")
+	for row in others:
+		if _docstatus(row) != 1 and any(_ranges_overlap(row, review) for review in reviews):
+			continue
+		total += _dec(row.get("total_basic_pay"))
+	for review in reviews:
+		total += _review_basic_in_window(review, submitted, window_start, window_end)
+	return money(total)
 
 
 def regular_period_occupied_sql(column="run_type"):

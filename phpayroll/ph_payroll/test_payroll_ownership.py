@@ -20,7 +20,7 @@ from phpayroll.ph_payroll.thirteenth_month_calc import (
 	RUN_REGULAR,
 	RUN_REVIEW,
 	RUN_SPECIAL,
-	contribution_basic_rows,
+	contribution_basic_amount,
 	duplicate_employee_groups,
 	generation_decision,
 	gross_entitlement,
@@ -328,18 +328,54 @@ class TestSafetyDecisions(unittest.TestCase):
 		).read_text()
 		populate = regular.split("def populate_items", 1)[1].split("\ndef ", 1)[0]
 		self.assertIn("voucher.run_type = RUN_TYPE_REGULAR", populate)
-		self.assertIn("IN ('', 'Regular') THEN 0", regular)
+		self.assertIn("ORDER BY docstatus DESC, CASE WHEN IFNULL(run_type, '') IN ('', 'Regular') THEN 0", regular)
 
-	def test_review_basic_is_used_only_when_it_is_the_period_voucher(self):
-		alone = contribution_basic_rows([
-			{"run_type": "Review", "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
-		])
-		self.assertEqual(sum(row["total_basic_pay"] for row in alone), 8000)
-		covered = contribution_basic_rows([
-			{"run_type": "Regular", "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
-			{"run_type": "Review", "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
-		])
-		self.assertEqual([row["run_type"] for row in covered], ["Regular"])
+	def test_review_basic_uses_submitted_uncovered_days(self):
+		window = ("2026-06-01", "2026-06-30")
+		self.assertEqual(contribution_basic_amount([
+			{"run_type": "Review", "docstatus": 1, "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
+		], *window), 8000)
+		self.assertEqual(contribution_basic_amount([
+			{"run_type": "Regular", "docstatus": 1, "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
+			{"run_type": "Review", "docstatus": 1, "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
+		], *window), 8000)
+		self.assertEqual(contribution_basic_amount([
+			{"run_type": "Regular", "docstatus": 0, "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 9000},
+			{"run_type": "Review", "docstatus": 1, "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
+		], *window), 8000)
+		self.assertEqual(contribution_basic_amount([
+			{"run_type": "Review", "docstatus": 0, "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
+			{"run_type": "Review", "docstatus": 2, "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
+		], *window), 0)
+		partial = contribution_basic_amount([
+			{"run_type": "Regular", "docstatus": 1, "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 15000},
+			{
+				"run_type": "Review",
+				"docstatus": 1,
+				"date_from": "2026-06-01",
+				"date_to": "2026-06-30",
+				"total_basic_pay": 30000,
+				"items": [
+					{"date": "2026-06-10", "basic_pay": 15000},
+					{"date": "2026-06-20", "basic_pay": 15000},
+				],
+			},
+		], *window)
+		self.assertEqual(partial, 30000)
+		crossed = contribution_basic_amount([
+			{
+				"run_type": "Review",
+				"docstatus": 1,
+				"date_from": "2026-06-01",
+				"date_to": "2026-06-30",
+				"total_basic_pay": 30000,
+				"items": [
+					{"date": "2026-06-10", "basic_pay": 10000},
+					{"date": "2026-06-20", "basic_pay": 20000},
+				],
+			},
+		], "2026-06-01", "2026-06-16")
+		self.assertEqual(crossed, 10000)
 
 	def test_unsupported_run_type_is_rewritten_to_review(self):
 		patch = Path(__file__).resolve().parents[1].joinpath(
