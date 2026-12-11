@@ -6,13 +6,29 @@
 from __future__ import annotations
 
 import frappe
+from frappe import _
 from frappe.utils import add_days, flt, get_datetime, getdate, time_diff_in_hours
+
+# Longest pay cycle is one calendar month; each day costs several queries per employee.
+MAX_PAY_PERIOD_DAYS = 31
+
+
+def validate_pay_period(start_date, end_date):
+	start = getdate(start_date)
+	end = getdate(end_date)
+	if (end - start).days + 1 > MAX_PAY_PERIOD_DAYS:
+		frappe.throw(
+			_("Pay period from {0} to {1} is longer than {2} days. Use one pay cycle at a time.").format(
+				start, end, MAX_PAY_PERIOD_DAYS
+			),
+			frappe.ValidationError,
+		)
+	return start, end
 
 
 def dates_between(start_date, end_date):
 	dates = []
-	current = getdate(start_date)
-	end = getdate(end_date)
+	current, end = validate_pay_period(start_date, end_date)
 	while current <= end:
 		dates.append(current)
 		current = add_days(current, 1)
@@ -349,6 +365,7 @@ class PayBucket:
 
 
 def compute_period_pay(employee, date_from, date_to, branch=None, voucher=None):
+	validate_pay_period(date_from, date_to)
 	employee_doc = frappe.get_doc("Employee", employee)
 	if voucher is not None:
 		if not flt(voucher.basic_hours):
