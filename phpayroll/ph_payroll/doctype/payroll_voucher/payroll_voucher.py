@@ -6,7 +6,9 @@ from __future__ import unicode_literals
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, getdate, add_days, get_datetime, time_diff_in_hours
+from frappe.utils import cint, flt, getdate, get_datetime, time_diff_in_hours
+
+from phpayroll.ph_payroll.earnings import dates_between, validate_pay_period
 
 RUN_TYPE_REGULAR = "Regular"
 RUN_TYPE_13TH = "13th Month"
@@ -59,6 +61,7 @@ def _assert_legacy_for_branch(branch):
 @frappe.whitelist()
 def run_payroll(date_from, date_to, branch, dry_run=False):
 	dry_run = cint(dry_run)
+	date_from, date_to = validate_pay_period(date_from, date_to)
 	_assert_legacy_for_branch(branch)
 	if dry_run:
 		return preview_payroll(date_from, date_to, branch)
@@ -88,6 +91,7 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 @frappe.whitelist()
 def preview_payroll(date_from, date_to, branch):
 	"""Compute payroll in memory per active employee; does not insert or update vouchers."""
+	date_from, date_to = validate_pay_period(date_from, date_to)
 	_assert_legacy_for_branch(branch)
 	frappe.flags.ignore_payroll_period_lock = True
 	try:
@@ -442,13 +446,7 @@ def populate_items(voucher):
         voucher.tax = 0
 
 def get_dates_between(start_date, end_date):
-    dates = []
-    current_date = getdate(start_date)
-    end_date = getdate(end_date)
-    while current_date <= end_date:
-        dates.append(current_date)
-        current_date = add_days(current_date, 1)
-    return dates
+    return dates_between(start_date, end_date)
 
 
 def get_cash_count_net_sales(branch, date):

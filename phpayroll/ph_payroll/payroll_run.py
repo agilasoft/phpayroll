@@ -50,10 +50,12 @@ def _ensure_assignment(employee, company, from_date):
 @frappe.whitelist()
 def prepare_salary_slips(date_from, date_to, branch, company=None):
 	"""Create draft Salary Slips for Active employees at a reporting branch."""
+	from phpayroll.ph_payroll.earnings import validate_pay_period
 	from phpayroll.ph_payroll.engine import assert_hrms_payroll
 
 	if not frappe.db.exists("DocType", "Salary Slip"):
 		frappe.throw(_("Frappe HR is not installed. Install the hrms app to create Salary Slips."))
+	date_from, date_to = validate_pay_period(date_from, date_to)
 	company = company or frappe.defaults.get_user_default("Company")
 	assert_hrms_payroll(company)
 	employees = frappe.get_all(
