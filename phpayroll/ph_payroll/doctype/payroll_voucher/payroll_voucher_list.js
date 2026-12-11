@@ -94,8 +94,9 @@ function show_thirteenth_month_preview(listview, preview, values, allow_generate
 							if (response.message) {
 								const created = (response.message.created || []).length;
 								const updated = (response.message.updated || []).length;
+								const cleared = (response.message.zeroed || []).length;
 								frappe.msgprint(
-									__("Draft vouchers created: {0}. Updated: {1}.", [created, updated])
+									__("Draft vouchers created: {0}. Updated: {1}. Cleared: {2}.", [created, updated, cleared])
 								);
 							}
 							result.hide();

@@ -169,7 +169,7 @@ def _classify_run_types():
 					"""
 					UPDATE `tabPayroll Voucher`
 					SET run_type = 'Review'
-					WHERE name = %s AND IFNULL(run_type, '') IN ('', 'Regular')
+					WHERE name = %s AND IFNULL(run_type, '') != 'Review'
 					""",
 					row.name,
 				)

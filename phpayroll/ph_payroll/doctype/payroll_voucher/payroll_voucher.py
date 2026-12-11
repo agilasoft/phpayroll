@@ -253,7 +253,7 @@ def get_or_create_payroll_voucher(employee, date_from, date_to, branch, run_type
             AND date_to = %(date_to)s
             AND docstatus < 2
             AND {type_clause}
-        ORDER BY docstatus DESC
+        ORDER BY CASE WHEN IFNULL(run_type, '') IN ('', 'Regular') THEN 0 ELSE 1 END, docstatus DESC
         """.format(type_clause=type_clause),
         {
             "employee": employee,
@@ -1495,14 +1495,17 @@ def get_monthly_basic_pay_from_items(employee, date_from):
             'date_to': ['<=', last_day],
         },
         or_filters=[
-            ['run_type', 'in', ['Regular', 'Special']],
+            ['run_type', 'in', ['Regular', 'Special', 'Review']],
             ['run_type', 'is', 'not set'],
         ],
-        fields=['total_basic_pay']
+        fields=['total_basic_pay', 'run_type', 'date_from', 'date_to']
     )
 
-    # Summing up the basic pay from each Payroll Voucher entry for the month
-    monthly_basic_pay = sum(flt(item.get('total_basic_pay', 0)) for item in payroll_items)
+    from phpayroll.ph_payroll.thirteenth_month_calc import contribution_basic_rows
+
+    monthly_basic_pay = sum(
+        flt(item.get('total_basic_pay', 0)) for item in contribution_basic_rows(payroll_items)
+    )
 
 
     return monthly_basic_pay

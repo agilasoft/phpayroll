@@ -59,7 +59,7 @@ PH Payroll:
 - `phpayroll.patches.claim_canonical_payroll_schema` is `[post_model_sync]`. The older `set_payroll_voucher_run_type_default` patch is unchanged and is not expected to run again.
 - Preview 13th Month and Run 13th Month are on the PH Payroll list view.
 - Print format `PH Payroll Voucher` renders a 13th-month payslip separately from a regular payslip.
-- Statutory contribution queries treat a blank `run_type` as Regular or Special and exclude `13th Month` and `Review`. Submitted 13th-month pay is added to filing totals once, in the period that contains `date_to`, and is not added to basic pay or SSS, PhilHealth, or Pag-IBIG. Draft and cancelled vouchers are not included.
+- Statutory filing queries treat a blank `run_type` as Regular or Special and exclude `13th Month` and `Review`. The end-of-month contribution basis still includes a Review voucher's stored basic pay when no Regular, Special, or blank voucher covers the same dates, because that Review row occupies the period and no replacement voucher is created. Submitted 13th-month pay is added to filing totals once, in the period that contains `date_to`, and is not added to basic pay or SSS, PhilHealth, or Pag-IBIG. Draft and cancelled vouchers are not included in filings.
 
 `phpayroll/scripts/check_duplicate_payroll_doctypes.py` fails when Belizzo again ships one of the canonical DocType JSON files or a Payroll Voucher list-view registration. `.github/workflows/payroll-doctype-ownership.yml` runs that check and the unit tests.
 
@@ -103,7 +103,7 @@ Classification:
 - 13th Month, Special, or Review already stored: leave it.
 - Regular already stored, with no 13th-month pay and no Special or 13th-month name: leave it. This covers historical regular payroll after the schema default fills the new column.
 - Regular already stored, with 13th-month pay and no regular earnings, or a 13th-month name and no regular earnings: set 13th Month. A Special name and no 13th-month pay sets Special.
-- Any other unsupported run type: set Review and report it.
+- Any other unsupported run type: rewrite it to Review and report it. The value is not left in place.
 - Blank or defaulted Regular, with both 13th-month pay and regular earnings: set Review and report it. Do not treat it as Regular.
 - Blank, with 13th-month pay and no regular earnings, or a 13th-month name and no regular earnings: set 13th Month.
 - Blank, with a Special name and no 13th-month pay: set Special.

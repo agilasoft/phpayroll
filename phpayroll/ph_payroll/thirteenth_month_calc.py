@@ -79,6 +79,36 @@ def legacy_regular_run_type_sql(column="run_type"):
 	return "({0} IS NULL OR {0} = '' OR {0} = 'Regular')".format(column)
 
 
+def contribution_basic_rows(rows):
+	"""Keep Review basic pay only when no regular voucher already covers those dates.
+
+	A Review voucher occupies the period, so payroll does not create a replacement.
+	Its stored basic pay is the contribution basis unless a Regular, Special, or
+	blank voucher already covers the same dates.
+	"""
+	regular = []
+	review = []
+	for row in rows or []:
+		if (row.get("run_type") or "").strip() == RUN_REVIEW:
+			review.append(row)
+		else:
+			regular.append(row)
+
+	def covered(review_row):
+		start = as_date(review_row.get("date_from"))
+		end = as_date(review_row.get("date_to"))
+		if start is None or end is None:
+			return False
+		for other in regular:
+			other_start = as_date(other.get("date_from"))
+			other_end = as_date(other.get("date_to"))
+			if other_start and other_end and other_start <= end and other_end >= start:
+				return True
+		return False
+
+	return regular + [row for row in review if not covered(row)]
+
+
 def regular_period_occupied_sql(column="run_type"):
 	"""Regular, blank legacy, and unclassified Review rows occupy a regular period."""
 	column = _sql_column(column)

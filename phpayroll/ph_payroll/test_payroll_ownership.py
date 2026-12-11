@@ -20,6 +20,7 @@ from phpayroll.ph_payroll.thirteenth_month_calc import (
 	RUN_REGULAR,
 	RUN_REVIEW,
 	RUN_SPECIAL,
+	contribution_basic_rows,
 	duplicate_employee_groups,
 	generation_decision,
 	gross_entitlement,
@@ -327,6 +328,26 @@ class TestSafetyDecisions(unittest.TestCase):
 		).read_text()
 		populate = regular.split("def populate_items", 1)[1].split("\ndef ", 1)[0]
 		self.assertIn("voucher.run_type = RUN_TYPE_REGULAR", populate)
+		self.assertIn("IN ('', 'Regular') THEN 0", regular)
+
+	def test_review_basic_is_used_only_when_it_is_the_period_voucher(self):
+		alone = contribution_basic_rows([
+			{"run_type": "Review", "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
+		])
+		self.assertEqual(sum(row["total_basic_pay"] for row in alone), 8000)
+		covered = contribution_basic_rows([
+			{"run_type": "Regular", "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
+			{"run_type": "Review", "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
+		])
+		self.assertEqual([row["run_type"] for row in covered], ["Regular"])
+
+	def test_unsupported_run_type_is_rewritten_to_review(self):
+		patch = Path(__file__).resolve().parents[1].joinpath(
+			"patches", "claim_canonical_payroll_schema.py"
+		).read_text()
+		review_update = patch.split("SET run_type = 'Review'", 1)[1].split("continue", 1)[0]
+		self.assertIn("!= 'Review'", review_update)
+		self.assertNotIn("IN ('', 'Regular')", review_update)
 
 
 class TestMigrationClassification(unittest.TestCase):

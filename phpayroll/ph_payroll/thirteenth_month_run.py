@@ -102,6 +102,14 @@ def populate_13th_month_voucher(voucher):
 			break
 	if not match:
 		frappe.throw(_("No 13th-month projection was found for this employee."))
+	if match["decision"] in ("skip_settled", "skip_duplicate_period"):
+		_write_amounts(voucher, {
+			"outstanding_gross": 0,
+			"taxable_excess": 0,
+			"withholding": 0,
+			"estimated_net": 0,
+		})
+		return match
 	if match["decision"] not in ("create_draft", "update_draft"):
 		blocked = ", ".join(
 			warning.get("code") for warning in match["warnings"] if warning.get("severity") == "blocking"
