@@ -59,6 +59,31 @@ def canonical_run_type(value):
 	return text
 
 
+def is_legacy_regular_run_type(value):
+	"""NULL and blank legacy values are Regular. Named run types stay themselves."""
+	return canonical_run_type(value) == RUN_REGULAR and (value or "").strip() in ("", RUN_REGULAR)
+
+
+def _sql_column(column):
+	import re
+
+	if not re.match(r"^(?:[A-Za-z_][A-Za-z0-9_]*\.)?[A-Za-z_][A-Za-z0-9_]*$", column or ""):
+		raise ValueError(column)
+	return column
+
+
+def legacy_regular_run_type_sql(column="run_type"):
+	"""Match Regular plus NULL and empty-string legacy values. IFNULL misses ''."""
+	column = _sql_column(column)
+	return "({0} IS NULL OR {0} = '' OR {0} = 'Regular')".format(column)
+
+
+def legacy_contribution_run_type_sql(column="run_type"):
+	"""Regular, Special, and blank legacy rows. Excludes 13th Month."""
+	column = _sql_column(column)
+	return "({0} IS NULL OR {0} = '' OR {0} IN ('Regular', 'Special'))".format(column)
+
+
 def earnings_run_allowed(run_type, include_special):
 	kind = canonical_run_type(run_type)
 	if kind == RUN_REGULAR:

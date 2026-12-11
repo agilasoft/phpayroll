@@ -22,6 +22,9 @@ from phpayroll.ph_payroll.thirteenth_month_calc import (
 	duplicate_employee_groups,
 	generation_decision,
 	gross_entitlement,
+	is_legacy_regular_run_type,
+	legacy_contribution_run_type_sql,
+	legacy_regular_run_type_sql,
 	marginal_withholding,
 	outstanding_gross,
 	project_employee,
@@ -254,6 +257,18 @@ class TestSafetyDecisions(unittest.TestCase):
 		self.assertTrue(recompute_allowed(0, "", RUN_REGULAR))
 		self.assertFalse(recompute_allowed(0, RUN_REGULAR, RUN_13TH))
 		self.assertFalse(recompute_allowed(0, RUN_SPECIAL, RUN_REGULAR))
+
+	def test_blank_run_type_matches_regular(self):
+		for value in (None, "", "Regular"):
+			self.assertTrue(is_legacy_regular_run_type(value))
+		self.assertFalse(is_legacy_regular_run_type("13th Month"))
+		self.assertFalse(is_legacy_regular_run_type("Special"))
+		regular_sql = legacy_regular_run_type_sql("run_type")
+		self.assertIn("run_type = ''", regular_sql)
+		self.assertIn("IS NULL", regular_sql)
+		contribution_sql = legacy_contribution_run_type_sql("pv.run_type")
+		self.assertIn("pv.run_type = ''", contribution_sql)
+		self.assertNotIn("13th Month", contribution_sql)
 
 	def test_thirteenth_month_does_not_block_regular_payroll(self):
 		self.assertFalse(regular_overlap_blocks(RUN_13TH))

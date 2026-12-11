@@ -6,6 +6,8 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from phpayroll.ph_payroll.thirteenth_month_calc import legacy_contribution_run_type_sql
+
 
 def execute(filters=None):
 	filters = filters or {}
@@ -34,11 +36,12 @@ def execute(filters=None):
 		WHERE pv.docstatus = 1
 			AND YEAR(pv.date_to) = %(y)s
 			AND MONTH(pv.date_to) = %(m)s
-			AND IFNULL(pv.run_type, 'Regular') IN ('Regular', 'Special')
+			AND {run_type_clause}
 			{0}
 		ORDER BY pv.employee
 		""".format(
-			branch_clause
+			branch_clause,
+			run_type_clause=legacy_contribution_run_type_sql("pv.run_type"),
 		),
 		params,
 		as_dict=True,

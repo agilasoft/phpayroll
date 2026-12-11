@@ -335,7 +335,7 @@ def _load_vouchers(employee_names):
 			pv.name AS voucher,
 			pv.employee,
 			pv.docstatus,
-			IFNULL(pv.run_type, 'Regular') AS run_type,
+			CASE WHEN pv.run_type IS NULL OR pv.run_type = '' THEN 'Regular' ELSE pv.run_type END AS run_type,
 			pv.branch,
 			pv.date_from,
 			pv.date_to,

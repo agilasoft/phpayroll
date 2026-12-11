@@ -107,10 +107,11 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 	for employee in employees:
 		voucher = get_or_create_payroll_voucher(employee.name, date_from, date_to, branch, RUN_TYPE_REGULAR)
 
-		if voucher:
-			populate_items(voucher)
-			voucher.save(ignore_permissions=True)
-			payroll_vouchers.append(voucher.name)
+		if not voucher or cint(voucher.docstatus) != 0:
+			continue
+		populate_items(voucher)
+		voucher.save(ignore_permissions=True)
+		payroll_vouchers.append(voucher.name)
 
 	frappe.msgprint(
 		_("Payroll run completed. Vouchers: {0}").format(", ".join(payroll_vouchers) or _("none")),
@@ -220,7 +221,9 @@ def run_13th_month(date_from, date_to, branch=None, entitlement_year=None, confi
 
 def _run_type_clause(run_type):
     if run_type == RUN_TYPE_REGULAR:
-        return "IFNULL(run_type, 'Regular') = 'Regular'"
+        from phpayroll.ph_payroll.thirteenth_month_calc import legacy_regular_run_type_sql
+
+        return legacy_regular_run_type_sql("run_type")
     return "run_type = %(run_type)s"
 
 
@@ -235,6 +238,7 @@ def get_or_create_payroll_voucher(employee, date_from, date_to, branch, run_type
             AND date_to = %(date_to)s
             AND docstatus < 2
             AND {type_clause}
+        ORDER BY docstatus DESC
         """.format(type_clause=type_clause),
         {
             "employee": employee,
@@ -248,10 +252,16 @@ def get_or_create_payroll_voucher(employee, date_from, date_to, branch, run_type
 
     if existing_vouchers:
         existing_voucher = frappe.get_doc("Payroll Voucher", existing_vouchers[0].name)
-        frappe.msgprint(
-            _("Found existing voucher (same dates and run type) for Employee: {0}").format(employee),
-            title=_("Voucher Exact Match"),
-        )
+        if cint(existing_voucher.docstatus) == 0:
+            frappe.msgprint(
+                _("Found existing voucher (same dates and run type) for Employee: {0}").format(employee),
+                title=_("Voucher Exact Match"),
+            )
+        else:
+            frappe.msgprint(
+                _("Submitted voucher {0} for Employee: {1} was left unchanged.").format(existing_voucher.name, employee),
+                title=_("Submitted Voucher"),
+            )
         return existing_voucher
 
     overlapping_vouchers = frappe.db.sql(
@@ -302,10 +312,15 @@ def get_13th_month_annual_base(employee, branch, date_from, date_to, include_spe
     sum_parts = ", ".join(
         "COALESCE(SUM(pi.`{0}`), 0) AS `sum_{0}`".format(f) for f in fieldnames
     )
+    from phpayroll.ph_payroll.thirteenth_month_calc import (
+        legacy_contribution_run_type_sql,
+        legacy_regular_run_type_sql,
+    )
+
     if include_special:
-        type_clause = "IFNULL(pv.run_type, 'Regular') IN ('Regular', 'Special')"
+        type_clause = legacy_contribution_run_type_sql("pv.run_type")
     else:
-        type_clause = "IFNULL(pv.run_type, 'Regular') = 'Regular'"
+        type_clause = legacy_regular_run_type_sql("pv.run_type")
     # branch is accepted for older callers and is not a filter. A mid-year
     # transfer must keep earnings from every branch of the same employee.
     sql = """

@@ -8,6 +8,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, fmt_money, getdate
 
+from phpayroll.ph_payroll.thirteenth_month_calc import legacy_contribution_run_type_sql
+
 METHOD_ANNUAL_TABLE = "Annual_Table_Per_Cycle"
 METHOD_ANNUALIZED_YTD = "Annualized_YTD"
 METHOD_MANUAL_ONLY = "Manual_Only"
@@ -124,7 +126,7 @@ def _ytd_conditions(voucher, year):
 		"employee = %(employee)s",
 		"YEAR(date_to) = %(year)s",
 		"IFNULL(branch, '') = %(branch)s",
-		"IFNULL(run_type, 'Regular') IN ('Regular', 'Special')",
+		legacy_contribution_run_type_sql("run_type"),
 		"docstatus != 2",
 	]
 	params = {

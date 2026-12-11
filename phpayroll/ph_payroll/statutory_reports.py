@@ -7,6 +7,7 @@ import csv
 import io
 
 import frappe
+from phpayroll.ph_payroll.thirteenth_month_calc import legacy_contribution_run_type_sql
 from frappe import _
 from frappe.utils import flt
 
@@ -36,12 +37,13 @@ def export_bir_2316_summary_csv(year, branch=None):
 		LEFT JOIN `tabEmployee` e ON e.name = pv.employee
 		WHERE pv.docstatus = 1
 			AND YEAR(pv.date_to) = %(y)s
-			AND IFNULL(pv.run_type, 'Regular') IN ('Regular', 'Special')
+			AND {run_type_clause}
 			{branch_clause}
 		GROUP BY pv.employee, e.employee_name
 		ORDER BY pv.employee
 		""".format(
-			branch_clause=branch_clause
+			branch_clause=branch_clause,
+			run_type_clause=legacy_contribution_run_type_sql("pv.run_type"),
 		),
 		params,
 		as_dict=True,
@@ -103,11 +105,14 @@ def export_alphalist_csv(year, branch=None):
 		LEFT JOIN `tabEmployee` e ON e.name = pv.employee
 		WHERE pv.docstatus = 1
 			AND YEAR(pv.date_to) = %(y)s
-			AND IFNULL(pv.run_type, 'Regular') IN ('Regular', 'Special')
+			AND {run_type_clause}
 			{branch_clause}
 		GROUP BY pv.employee, e.employee_name
 		ORDER BY pv.employee
-		""".format(branch_clause=branch_clause),
+		""".format(
+			branch_clause=branch_clause,
+			run_type_clause=legacy_contribution_run_type_sql("pv.run_type"),
+		),
 		params,
 		as_dict=True,
 	)
