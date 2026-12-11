@@ -1346,7 +1346,12 @@ def calculate_partial_contributions(voucher, employee, total_basic_pay):
         calculate_sss_contributions(voucher, total_basic_pay, 'partial')
 
 def calculate_end_of_month_contributions(voucher, employee, total_basic_pay):
-    monthly_basic_pay = get_monthly_basic_pay_from_items(employee, voucher.date_from)
+    monthly_basic_pay = get_monthly_basic_pay_from_items(
+        employee,
+        voucher.date_from,
+        current_to=voucher.date_to,
+        current_items=getattr(voucher, "items", None),
+    )
     full_month_pay = monthly_basic_pay + total_basic_pay
 
     if has_hdmf_contribution(employee) == "1":
@@ -1477,13 +1482,19 @@ def has_philhealth_contribution(employee):
     return str(cint(employee_doc.phic_contribution))
     
 
-def get_monthly_basic_pay_from_items(employee, date_from):
+def get_monthly_basic_pay_from_items(employee, date_from, current_to=None, current_items=None):
     """
     Calculate the total basic pay for the employee for the entire month
     based on daily entries in Payroll Vouchers up to the specified end-of-month date.
     """
     first_day = frappe.utils.get_first_day(date_from)
     last_day = date_from
+    period_end = current_to or date_from
+    current_days = [
+        item.date for item in (current_items or []) if getattr(item, "date", None)
+    ]
+    skip_dates = current_days or None
+    skip_span = None if current_days else ((date_from, period_end) if current_to else None)
 
 
     # Get all Payroll Voucher entries within the month for this employee
@@ -1506,7 +1517,7 @@ def get_monthly_basic_pay_from_items(employee, date_from):
             'employee': employee,
             'run_type': 'Review',
             'docstatus': 1,
-            'date_from': ['<=', last_day],
+            'date_from': ['<=', period_end],
             'date_to': ['>=', first_day],
         },
         fields=['name', 'total_basic_pay', 'run_type', 'date_from', 'date_to', 'docstatus'],
@@ -1520,7 +1531,13 @@ def get_monthly_basic_pay_from_items(employee, date_from):
 
     from phpayroll.ph_payroll.thirteenth_month_calc import contribution_basic_amount
 
-    return contribution_basic_amount(list(contained) + list(reviews), first_day, last_day)
+    return contribution_basic_amount(
+        list(contained) + list(reviews),
+        first_day,
+        period_end,
+        skip_dates=skip_dates,
+        skip_span=skip_span,
+    )
 
 def get_holiday_rate(date):
     """Return premium multiplier for a calendar date from Payroll Holiday / Holiday Type."""

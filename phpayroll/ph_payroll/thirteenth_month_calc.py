@@ -99,12 +99,31 @@ def _date_in_row(day, row):
 	return bool(start and end and start <= day <= end)
 
 
-def _review_basic_in_window(review, submitted_rows, window_start, window_end):
+def _review_hits_current(review, skip_dates, skip_span):
+	for day in skip_dates or []:
+		parsed = as_date(day)
+		if parsed and _date_in_row(parsed, review):
+			return True
+	if skip_span and skip_span[0] and skip_span[1]:
+		return _ranges_overlap(review, {"date_from": skip_span[0], "date_to": skip_span[1]})
+	return False
+
+
+def _day_is_current_cutoff(day, skip_dates, skip_span):
+	if skip_dates:
+		return day in {as_date(value) for value in skip_dates}
+	if skip_span and skip_span[0] and skip_span[1]:
+		start, end = as_date(skip_span[0]), as_date(skip_span[1])
+		return bool(start and end and start <= day <= end)
+	return False
+
+
+def _review_basic_in_window(review, submitted_rows, window_start, window_end, skip_dates=None, skip_span=None):
 	"""Submitted Review basic that is not already on a submitted regular voucher.
 
 	A voucher that stays inside the window and does not overlap submitted payroll
-	uses its stored header. A partial overlap or a voucher that crosses the cutoff
-	uses item basic for the uncovered days inside the window.
+	or the cutoff being calculated uses its stored header. Otherwise item basic is
+	used. Days on the current cutoff are left to that voucher's own basic pay.
 	"""
 	start, end = as_date(review.get("date_from")), as_date(review.get("date_to"))
 	inside_window = True
@@ -113,7 +132,8 @@ def _review_basic_in_window(review, submitted_rows, window_start, window_end):
 	if window_end and end and end > window_end:
 		inside_window = False
 	overlaps_submitted = any(_ranges_overlap(review, other) for other in submitted_rows)
-	if inside_window and not overlaps_submitted:
+	hits_current = _review_hits_current(review, skip_dates, skip_span)
+	if inside_window and not overlaps_submitted and not hits_current:
 		return _dec(review.get("total_basic_pay"))
 	total = Decimal("0")
 	for item in review.get("items") or []:
@@ -124,13 +144,15 @@ def _review_basic_in_window(review, submitted_rows, window_start, window_end):
 			continue
 		if window_start and day < window_start or window_end and day > window_end:
 			continue
+		if _day_is_current_cutoff(day, skip_dates, skip_span):
+			continue
 		if any(_date_in_row(day, other) for other in submitted_rows):
 			continue
 		total += _dec(item.get("basic_pay"))
 	return total
 
 
-def contribution_basic_amount(rows, window_start=None, window_end=None):
+def contribution_basic_amount(rows, window_start=None, window_end=None, skip_dates=None, skip_span=None):
 	"""Basic pay for the end-of-month contribution basis.
 
 	Regular, Special, and blank rows keep their stored totals, including drafts,
@@ -155,7 +177,9 @@ def contribution_basic_amount(rows, window_start=None, window_end=None):
 			continue
 		total += _dec(row.get("total_basic_pay"))
 	for review in reviews:
-		total += _review_basic_in_window(review, submitted, window_start, window_end)
+		total += _review_basic_in_window(
+			review, submitted, window_start, window_end, skip_dates=skip_dates, skip_span=skip_span
+		)
 	return money(total)
 
 
