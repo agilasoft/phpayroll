@@ -8,9 +8,12 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate
 
+from phpayroll.ph_payroll.timekeeping.policy import validate_clock_on_duty_date
+
 
 class ManualAttendance(Document):
 	def validate(self):
+		validate_clock_on_duty_date(self.date, self.time, self.type or _("Time"))
 		if not self.employee or not self.date:
 			return
 		d = getdate(self.date)

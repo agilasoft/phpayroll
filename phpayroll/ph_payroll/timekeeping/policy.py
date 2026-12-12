@@ -42,25 +42,54 @@ def normalize_ot_multiplier(rate_value, default_mult):
 	return r
 
 
+MAX_PAID_CLOCK_SPAN_HOURS = 24
+
+
 def count_night_hours(dt_in, dt_out, start_h, start_m, end_h, end_m):
-	"""Return hours where local time falls in [start, end) possibly crossing midnight."""
+	"""Return hours where local time falls in [start, end) possibly crossing midnight.
+
+	Only the first MAX_PAID_CLOCK_SPAN_HOURS after clock-in are counted, so a
+	clock-out far past the duty date neither inflates pay nor the work done here.
+	"""
 	if not dt_in or not dt_out or dt_in >= dt_out:
 		return 0.0
-	from datetime import timedelta
+	start_m = (cint(start_h) * 60 + cint(start_m)) % 1440
+	end_m = (cint(end_h) * 60 + cint(end_m)) % 1440
+	if start_m == end_m:
+		return 0.0
 
-	start_m = cint(start_h) * 60 + cint(start_m)
-	end_m = cint(end_h) * 60 + cint(end_m)
-	crosses = start_m > end_m
-	night_minutes = 0
-	cur = dt_in
-	step = timedelta(minutes=1)
-	while cur < dt_out:
-		m = cur.hour * 60 + cur.minute
-		if crosses:
-			in_win = m >= start_m or m < end_m
-		else:
-			in_win = start_m <= m < end_m
-		if in_win:
-			night_minutes += 1
-		cur += step
-	return round(night_minutes / 60.0, 4)
+	day_s = 86400
+	span_s = min((dt_out - dt_in).total_seconds(), MAX_PAID_CLOCK_SPAN_HOURS * 3600.0)
+	a = dt_in.hour * 3600 + dt_in.minute * 60 + dt_in.second + dt_in.microsecond / 1e6
+	b = a + span_s
+	win_start = start_m * 60
+	win_len = ((end_m - start_m) % 1440) * 60
+
+	night_seconds = 0.0
+	k = -1
+	while k * day_s + win_start < b:
+		lo = max(a, k * day_s + win_start)
+		hi = min(b, k * day_s + win_start + win_len)
+		if hi > lo:
+			night_seconds += hi - lo
+		k += 1
+	return round(night_seconds / 3600.0, 4)
+
+
+def validate_clock_on_duty_date(duty_date, clock, label=None):
+	"""Reject a clock time that is not on the duty date or the following morning."""
+	if not duty_date or not clock:
+		return
+	import frappe
+	from frappe import _
+	from frappe.utils import add_days, get_datetime, getdate
+
+	d = getdate(duty_date)
+	clock_day = get_datetime(clock).date()
+	if clock_day < d or clock_day > getdate(add_days(d, 1)):
+		frappe.throw(
+			_("{0} must fall on the duty date {1} or the following day.").format(
+				label or _("Time"), d
+			),
+			frappe.ValidationError,
+		)
