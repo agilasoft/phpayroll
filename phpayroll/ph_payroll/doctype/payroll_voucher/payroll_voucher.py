@@ -63,6 +63,24 @@ def _require_voucher_permission(ptype):
 		frappe.throw(_("Not permitted to access Payroll Voucher."), frappe.PermissionError)
 
 
+def _authorize_branch(branch):
+	from phpayroll.ph_payroll.thirteenth_month_run import _assert_branch_allowed
+
+	if not branch:
+		frappe.throw(_("Select a branch."))
+	_assert_branch_allowed(branch)
+
+
+def _active_branch_employees(branch):
+	"""Active employees at the branch that the session user may read."""
+	return frappe.get_list(
+		"Employee",
+		filters={"status": "Active", "reporting_branch": branch},
+		fields=["name"],
+		limit_page_length=0,
+	)
+
+
 def _regular_provider():
 	"""Return Belizzo's regular engine when that app registers one.
 
@@ -91,6 +109,7 @@ def _regular_provider():
 def run_payroll(date_from, date_to, branch, dry_run=False):
 	dry_run = cint(dry_run)
 	_require_voucher_permission("write")
+	_authorize_branch(branch)
 	_assert_legacy_for_branch(branch)
 	if dry_run:
 		return preview_payroll(date_from, date_to, branch)
@@ -104,7 +123,7 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 	)
 	payroll_vouchers = []
 
-	employees = frappe.get_all("Employee", filters={"status": "Active", "reporting_branch": branch})
+	employees = _active_branch_employees(branch)
 	for employee in employees:
 		voucher = get_or_create_payroll_voucher(employee.name, date_from, date_to, branch, RUN_TYPE_REGULAR)
 
@@ -115,7 +134,7 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 		if voucher.run_type != RUN_TYPE_REGULAR:
 			continue
 		populate_items(voucher)
-		voucher.save(ignore_permissions=True)
+		voucher.save()
 		payroll_vouchers.append(voucher.name)
 
 	frappe.msgprint(
@@ -129,13 +148,14 @@ def run_payroll(date_from, date_to, branch, dry_run=False):
 def preview_payroll(date_from, date_to, branch):
 	"""Compute payroll in memory per active employee; does not insert or update vouchers."""
 	_require_voucher_permission("read")
+	_authorize_branch(branch)
 	_assert_legacy_for_branch(branch)
 	frappe.flags.ignore_payroll_period_lock = True
 	frappe.flags.phpayroll_preview = True
 	try:
 		out = []
 		provider = _regular_provider()
-		employees = frappe.get_all("Employee", filters={"status": "Active", "reporting_branch": branch})
+		employees = _active_branch_employees(branch)
 		for row in employees:
 			emp_doc = frappe.get_cached_doc("Employee", row.name)
 			v = frappe.new_doc("Payroll Voucher")
@@ -173,6 +193,7 @@ def preview_payroll(date_from, date_to, branch):
 def recompute_payroll_voucher(voucher_name):
     _require_voucher_permission("write")
     voucher = frappe.get_doc("Payroll Voucher", voucher_name)
+    frappe.has_permission("Payroll Voucher", "write", doc=voucher, throw=True)
     if cint(voucher.docstatus) != 0:
         frappe.throw(
             _("Submitted payroll cannot be recomputed. Use an adjustment or amendment."),
@@ -312,7 +333,7 @@ def get_or_create_payroll_voucher(employee, date_from, date_to, branch, run_type
     voucher.date_to = date_to
     voucher.branch = branch
     voucher.run_type = run_type
-    voucher.save(ignore_permissions=True)
+    voucher.insert()
     frappe.msgprint(
         _("Created new Payroll Voucher: {0} for Employee: {1}").format(voucher.name, employee),
         title=_("Payroll Voucher Creation"),
