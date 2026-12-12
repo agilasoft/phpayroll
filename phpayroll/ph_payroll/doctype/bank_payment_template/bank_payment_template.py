@@ -28,8 +28,12 @@ ALLOWED_BANK_COLUMNS = frozenset(
 )
 
 
-def row_values_from_voucher(voucher_name, keys):
-	v = frappe.get_doc("Payroll Voucher", voucher_name)
+def row_values_from_voucher(voucher, keys):
+	if isinstance(voucher, str):
+		v = frappe.get_doc("Payroll Voucher", voucher, check_permission="read")
+	else:
+		v = voucher
+		v.check_permission("read")
 	out = []
 	for k in keys:
 		if k not in ALLOWED_BANK_COLUMNS:
@@ -61,9 +65,24 @@ def row_values_from_voucher(voucher_name, keys):
 
 @frappe.whitelist()
 def export_payroll_bank_file(template_code, voucher_names):
+	if frappe.session.user == "Guest" or not frappe.has_permission("Payroll Voucher", "read"):
+		frappe.throw(_("Not permitted to export payroll bank files."), frappe.PermissionError)
 	if isinstance(voucher_names, str):
 		voucher_names = json.loads(voucher_names)
+	if not isinstance(voucher_names, list) or not all(isinstance(n, str) for n in voucher_names):
+		frappe.throw(_("Voucher names must be a list of names."), title=_("Bank Payment Template"))
 	doc = frappe.get_doc("Bank Payment Template", template_code)
+	doc.check_permission("read")
+	# Rows are built from these authorized objects; re-reading by name could
+	# return a different row than the one that passed check_permission.
+	vouchers = []
+	for name in voucher_names:
+		try:
+			v = frappe.get_doc("Payroll Voucher", name)
+		except frappe.DoesNotExistError:
+			continue
+		v.check_permission("read")
+		vouchers.append(v)
 	keys = json.loads(doc.column_map)
 	delim = doc.delimiter or ","
 	if delim == "\\t":
@@ -71,11 +90,8 @@ def export_payroll_bank_file(template_code, voucher_names):
 	lines = []
 	if doc.include_header:
 		lines.append(delim.join(keys))
-	for name in voucher_names:
-		if not frappe.db.exists("Payroll Voucher", name):
-			continue
-		vals = row_values_from_voucher(name, keys)
-		lines.append(delim.join(vals))
+	for v in vouchers:
+		lines.append(delim.join(row_values_from_voucher(v, keys)))
 	content = "\n".join(lines)
 	frappe.response["filename"] = "{0}_payroll_export.csv".format(template_code)
 	frappe.response["filecontent"] = content
