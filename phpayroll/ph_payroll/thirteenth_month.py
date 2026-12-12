@@ -56,8 +56,11 @@ def generate_thirteenth_month(year, company, branch=None, payroll_date=None):
 	filters = {"status": "Active", "company": company}
 	if branch:
 		filters["reporting_branch"] = branch
-	created = []
-	for emp in frappe.get_all("Employee", filters=filters, pluck="name"):
+	planned = []
+	for name in frappe.get_all("Employee", filters=filters, pluck="name"):
+		employee = frappe.get_doc("Employee", name)
+		employee.check_permission("read")
+		emp = employee.name
 		amount = flt(year_basic_pay(emp, year) / 12.0, 2)
 		if amount <= 0:
 			continue
@@ -79,10 +82,18 @@ def generate_thirteenth_month(year, company, branch=None, payroll_date=None):
 		doc.amount = amount
 		doc.payroll_date = payroll_date
 		doc.overwrite_salary_structure_amount = 1
-		doc.insert(ignore_permissions=True)
+		doc.check_permission("create")
+		doc.check_permission("submit")
+		planned.append(doc)
+
+	created = []
+	for doc in planned:
+		doc.insert()
 		try:
 			doc.submit()
+		except frappe.PermissionError:
+			raise
 		except Exception:
 			pass
-		created.append({"employee": emp, "amount": amount, "name": doc.name})
+		created.append({"employee": doc.employee, "amount": doc.amount, "name": doc.name})
 	return {"created": created, "count": len(created), "cap": cap}

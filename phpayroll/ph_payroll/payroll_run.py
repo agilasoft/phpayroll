@@ -20,29 +20,43 @@ def _structure_for(company):
 	return frappe.db.get_value("Salary Structure", {"is_active": "Yes", "company": company}, "name")
 
 
-def _ensure_assignment(employee, company, from_date):
+def _readable_employee(employee):
+	doc = frappe.get_doc("Employee", employee)
+	doc.check_permission("read")
+	return doc
+
+
+def _build_assignment(employee_doc, company, from_date):
+	"""Return an authorized, unsaved Salary Structure Assignment, or None if not needed."""
 	if not frappe.db.exists("DocType", "Salary Structure Assignment"):
-		return
+		return None
 	structure = _structure_for(company)
 	if not structure:
-		return
+		return None
 	exists = frappe.db.exists(
 		"Salary Structure Assignment",
-		{"employee": employee, "docstatus": 1, "from_date": ["<=", from_date]},
+		{"employee": employee_doc.name, "docstatus": 1, "from_date": ["<=", from_date]},
 	)
 	if exists:
-		return
-	base = frappe.db.get_value("Employee", employee, "hourly_rate") or 0
+		return None
 	doc = frappe.new_doc("Salary Structure Assignment")
-	doc.employee = employee
+	doc.employee = employee_doc.name
 	doc.salary_structure = structure
 	doc.company = company
 	doc.from_date = from_date
-	doc.base = base
+	doc.base = employee_doc.get("hourly_rate") or 0
 	doc.flags.ignore_mandatory = True
-	doc.insert(ignore_permissions=True)
+	doc.check_permission("create")
+	doc.check_permission("submit")
+	return doc
+
+
+def _submit_assignment(doc):
+	doc.insert()
 	try:
 		doc.submit()
+	except frappe.PermissionError:
+		raise
 	except Exception:
 		pass
 
@@ -59,16 +73,17 @@ def prepare_salary_slips(date_from, date_to, branch, company=None):
 	employees = frappe.get_all(
 		"Employee",
 		filters={"status": "Active", "reporting_branch": branch},
-		fields=["name", "company"],
+		pluck="name",
 	)
-	created = []
-	for emp in employees:
-		use_company = emp.company or company
-		_ensure_assignment(emp.name, use_company, date_from)
+	planned = []
+	for name in employees:
+		employee = _readable_employee(name)
+		use_company = employee.get("company") or company
+		assignment = _build_assignment(employee, use_company, date_from)
 		existing = frappe.db.get_value(
 			"Salary Slip",
 			{
-				"employee": emp.name,
+				"employee": employee.name,
 				"start_date": date_from,
 				"end_date": date_to,
 				"docstatus": ["<", 2],
@@ -77,20 +92,28 @@ def prepare_salary_slips(date_from, date_to, branch, company=None):
 		)
 		if existing:
 			slip = frappe.get_doc("Salary Slip", existing)
-			slip.flags.ignore_permissions = True
+			slip.check_permission("write")
+		else:
+			slip = frappe.new_doc("Salary Slip")
+			slip.employee = employee.name
+			slip.company = use_company
+			slip.start_date = date_from
+			slip.end_date = date_to
+			slip.posting_date = date_to
+			structure = _structure_for(use_company)
+			if structure:
+				slip.salary_structure = structure
+			slip.check_permission("create")
+		planned.append((assignment, slip, bool(existing)))
+
+	created = []
+	for assignment, slip, is_existing in planned:
+		if assignment:
+			_submit_assignment(assignment)
+		if is_existing:
 			slip.save()
-			created.append(slip.name)
-			continue
-		slip = frappe.new_doc("Salary Slip")
-		slip.employee = emp.name
-		slip.company = use_company
-		slip.start_date = date_from
-		slip.end_date = date_to
-		slip.posting_date = date_to
-		if _structure_for(use_company):
-			slip.salary_structure = _structure_for(use_company)
-		slip.flags.ignore_permissions = True
-		slip.insert()
+		else:
+			slip.insert()
 		created.append(slip.name)
 	return {"created": created, "count": len(created)}
 
@@ -101,9 +124,14 @@ def prepare_payroll_entry(payroll_entry):
 	from phpayroll.ph_payroll.engine import assert_hrms_payroll
 
 	entry = frappe.get_doc("Payroll Entry", payroll_entry)
+	entry.check_permission("write")
 	assert_hrms_payroll(entry.company)
+	assignments = []
 	for row in entry.get("employees") or []:
-		company = entry.company
-		employee = row.employee
-		_ensure_assignment(employee, company, entry.start_date)
+		employee = _readable_employee(row.employee)
+		assignment = _build_assignment(employee, entry.company, entry.start_date)
+		if assignment:
+			assignments.append(assignment)
+	for assignment in assignments:
+		_submit_assignment(assignment)
 	return {"ok": True}
