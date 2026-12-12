@@ -1210,8 +1210,14 @@ def test_populate_deductions(voucher_name):
     """
     Test function to manually populate deductions for a specific voucher
     """
+    voucher = frappe.get_doc('Payroll Voucher', voucher_name)
+    voucher.check_permission("write")
+    if cint(voucher.docstatus) != 0:
+        frappe.throw(
+            _("Submitted payroll cannot be recomputed. Use an adjustment or amendment."),
+            title=_("Payroll Locked"),
+        )
     try:
-        voucher = frappe.get_doc('Payroll Voucher', voucher_name)
         employee = voucher.employee
         date_from = voucher.date_from
         date_to = voucher.date_to
@@ -1226,7 +1232,7 @@ def test_populate_deductions(voucher_name):
         populate_all_cash_advance_deductions(voucher, employee, date_from, date_to)
         
         # Save the voucher
-        voucher.save(ignore_permissions=True)
+        voucher.save()
         
         frappe.msgprint(f"Test completed. Deductions count: {len(voucher.deductions)}", title="Test Results")
         
