@@ -51,15 +51,22 @@ def _ensure_assignment(employee, company, from_date):
 def prepare_salary_slips(date_from, date_to, branch, company=None):
 	"""Create draft Salary Slips for Active employees at a reporting branch."""
 	from phpayroll.ph_payroll.engine import assert_hrms_payroll
+	from phpayroll.ph_payroll.thirteenth_month_run import _assert_branch_allowed
 
 	if not frappe.db.exists("DocType", "Salary Slip"):
 		frappe.throw(_("Frappe HR is not installed. Install the hrms app to create Salary Slips."))
+	if frappe.session.user == "Guest" or not frappe.has_permission("Salary Slip", "create"):
+		frappe.throw(_("Not permitted to create Salary Slips."), frappe.PermissionError)
+	if not branch:
+		frappe.throw(_("Select a branch."))
+	_assert_branch_allowed(branch)
 	company = company or frappe.defaults.get_user_default("Company")
 	assert_hrms_payroll(company)
-	employees = frappe.get_all(
+	employees = frappe.get_list(
 		"Employee",
 		filters={"status": "Active", "reporting_branch": branch},
 		fields=["name", "company"],
+		limit_page_length=0,
 	)
 	created = []
 	for emp in employees:
@@ -77,7 +84,6 @@ def prepare_salary_slips(date_from, date_to, branch, company=None):
 		)
 		if existing:
 			slip = frappe.get_doc("Salary Slip", existing)
-			slip.flags.ignore_permissions = True
 			slip.save()
 			created.append(slip.name)
 			continue
@@ -89,7 +95,6 @@ def prepare_salary_slips(date_from, date_to, branch, company=None):
 		slip.posting_date = date_to
 		if _structure_for(use_company):
 			slip.salary_structure = _structure_for(use_company)
-		slip.flags.ignore_permissions = True
 		slip.insert()
 		created.append(slip.name)
 	return {"created": created, "count": len(created)}
@@ -101,6 +106,7 @@ def prepare_payroll_entry(payroll_entry):
 	from phpayroll.ph_payroll.engine import assert_hrms_payroll
 
 	entry = frappe.get_doc("Payroll Entry", payroll_entry)
+	frappe.has_permission("Payroll Entry", "write", doc=entry, throw=True)
 	assert_hrms_payroll(entry.company)
 	for row in entry.get("employees") or []:
 		company = entry.company
