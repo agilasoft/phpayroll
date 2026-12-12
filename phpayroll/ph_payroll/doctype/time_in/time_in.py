@@ -3,8 +3,11 @@
 # For license information, please see license.txt
 
 from __future__ import unicode_literals
-# import frappe
+from frappe import _
 from frappe.model.document import Document
 
+from phpayroll.ph_payroll.timekeeping.policy import validate_clock_on_duty_date
+
 class TimeIn(Document):
-	pass
+	def validate(self):
+		validate_clock_on_duty_date(self.date, self.time, _("Time In"))
