@@ -3,15 +3,33 @@ from frappe import _
 from datetime import datetime, timedelta
 import calendar
 
+# The page loads one month at a time; each day costs several queries, so the
+# span is capped to keep a single request from tying up a worker.
+MAX_RANGE_DAYS = 31
+
+
+def _parse_date_range(start_date, end_date):
+	try:
+		start = datetime.strptime(start_date, '%Y-%m-%d')
+		end = datetime.strptime(end_date, '%Y-%m-%d')
+	except (TypeError, ValueError):
+		frappe.throw(_("Start Date and End Date must be valid dates in YYYY-MM-DD format."))
+
+	if end < start:
+		frappe.throw(_("End Date cannot be before Start Date."))
+
+	if (end - start).days + 1 > MAX_RANGE_DAYS:
+		frappe.throw(_("Date range cannot be longer than {0} days.").format(MAX_RANGE_DAYS))
+
+	return start, end
+
+
 @frappe.whitelist()
 def get_missing_entries(start_date, end_date):
 	"""Get days with missing time in or time out entries"""
+	start, end = _parse_date_range(start_date, end_date)
 	try:
 		employee = frappe.session.user
-		
-		# Get all dates in the range
-		start = datetime.strptime(start_date, '%Y-%m-%d')
-		end = datetime.strptime(end_date, '%Y-%m-%d')
 		
 		missing_entries = []
 		current_date = start
@@ -52,12 +70,9 @@ def get_missing_entries(start_date, end_date):
 @frappe.whitelist()
 def get_calendar_data(start_date, end_date):
 	"""Get calendar data with time in/out details for each day"""
+	start, end = _parse_date_range(start_date, end_date)
 	try:
 		employee = frappe.session.user
-		
-		# Get all dates in the range
-		start = datetime.strptime(start_date, '%Y-%m-%d')
-		end = datetime.strptime(end_date, '%Y-%m-%d')
 		
 		calendar_data = []
 		current_date = start
@@ -104,14 +119,18 @@ def get_calendar_data(start_date, end_date):
 @frappe.whitelist()
 def get_employee_timelog_summary(employee=None, start_date=None, end_date=None):
 	"""Get summary of employee timelog for a date range"""
+	if not start_date:
+		start_date = datetime.now().replace(day=1).strftime('%Y-%m-%d')
+	if not end_date:
+		end_date = datetime.now().strftime('%Y-%m-%d')
+
+	start, end = _parse_date_range(start_date, end_date)
+	start_date = start.strftime('%Y-%m-%d')
+	end_date = end.strftime('%Y-%m-%d')
+
 	try:
 		if not employee:
 			employee = frappe.session.user
-		
-		if not start_date:
-			start_date = datetime.now().replace(day=1).strftime('%Y-%m-%d')
-		if not end_date:
-			end_date = datetime.now().strftime('%Y-%m-%d')
 		
 		# Get time in count
 		time_in_count = frappe.db.count('Time In', {
