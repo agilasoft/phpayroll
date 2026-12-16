@@ -40,11 +40,23 @@ def _ensure_assignment(employee, company, from_date):
 	doc.from_date = from_date
 	doc.base = base
 	doc.flags.ignore_mandatory = True
-	doc.insert(ignore_permissions=True)
+	doc.insert()
+	if not frappe.has_permission("Salary Structure Assignment", "submit", doc):
+		return
 	try:
 		doc.submit()
+	except frappe.PermissionError:
+		raise
 	except Exception:
 		pass
+
+
+def _require_permission(doctype, ptype="create"):
+	if not frappe.has_permission(doctype, ptype):
+		frappe.throw(
+			_("You are not permitted to {0} {1}.").format(_(ptype), _(doctype)),
+			frappe.PermissionError,
+		)
 
 
 @frappe.whitelist()
@@ -54,6 +66,8 @@ def prepare_salary_slips(date_from, date_to, branch, company=None):
 
 	if not frappe.db.exists("DocType", "Salary Slip"):
 		frappe.throw(_("Frappe HR is not installed. Install the hrms app to create Salary Slips."))
+	_require_permission("Salary Slip")
+	_require_permission("Salary Structure Assignment")
 	company = company or frappe.defaults.get_user_default("Company")
 	assert_hrms_payroll(company)
 	employees = frappe.get_all(
@@ -77,7 +91,6 @@ def prepare_salary_slips(date_from, date_to, branch, company=None):
 		)
 		if existing:
 			slip = frappe.get_doc("Salary Slip", existing)
-			slip.flags.ignore_permissions = True
 			slip.save()
 			created.append(slip.name)
 			continue
@@ -89,7 +102,6 @@ def prepare_salary_slips(date_from, date_to, branch, company=None):
 		slip.posting_date = date_to
 		if _structure_for(use_company):
 			slip.salary_structure = _structure_for(use_company)
-		slip.flags.ignore_permissions = True
 		slip.insert()
 		created.append(slip.name)
 	return {"created": created, "count": len(created)}
@@ -100,7 +112,8 @@ def prepare_payroll_entry(payroll_entry):
 	"""Ensure Salary Structure Assignments for employees on a Payroll Entry."""
 	from phpayroll.ph_payroll.engine import assert_hrms_payroll
 
-	entry = frappe.get_doc("Payroll Entry", payroll_entry)
+	_require_permission("Salary Structure Assignment")
+	entry = frappe.get_doc("Payroll Entry", payroll_entry, check_permission="read")
 	assert_hrms_payroll(entry.company)
 	for row in entry.get("employees") or []:
 		company = entry.company
