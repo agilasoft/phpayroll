@@ -16,19 +16,32 @@ from frappe.utils import cint, flt, getdate
 from phpayroll.ph_payroll.constants import THIRTEENTH_MONTH_CAP
 from phpayroll.ph_payroll.thirteenth_month_calc import (
 	RUN_13TH,
+	RUN_BONUS,
 	canonical_run_type,
 	project_employee,
 	summarize_preview,
 )
 
 
-def preview_13th_month(date_from, date_to, branch=None, entitlement_year=None, only_employee=None, company=None):
-	context = _load_context(
-		date_from, date_to, branch, entitlement_year, only_employee=only_employee, company=company
-	)
-	rows = _project_context(context)
-	summary = summarize_preview(rows)
+def _thirteenth_spec():
 	return {
+		"run_type": RUN_13TH,
+		"payment_field": "thirteenth_month_pay",
+		"require_enabled": True,
+		"percent": None,
+		"savepoint": "ph_13th_batch",
+		"label": "13th-month",
+	}
+
+
+def preview_13th_month(date_from, date_to, branch=None, entitlement_year=None, only_employee=None, company=None, spec=None):
+	spec = spec or _thirteenth_spec()
+	context = _load_context(
+		date_from, date_to, branch, entitlement_year, only_employee=only_employee, company=company, spec=spec
+	)
+	rows = _project_context(context, spec)
+	summary = summarize_preview(rows)
+	payload = {
 		"read_only": True,
 		"accrual_from": str(context["accrual_from"]),
 		"accrual_to": str(context["accrual_to"]),
@@ -44,22 +57,28 @@ def preview_13th_month(date_from, date_to, branch=None, entitlement_year=None, o
 		"company_totals": summary["company_totals"],
 		"unassigned_excluded": context["unassigned_excluded"],
 	}
+	if spec.get("percent") is not None:
+		payload["bonus_percent"] = float(spec["percent"])
+		payload["run_type"] = spec["run_type"]
+	return payload
 
 
-def generate_13th_month(date_from, date_to, branch=None, entitlement_year=None, company=None):
+def generate_13th_month(date_from, date_to, branch=None, entitlement_year=None, company=None, spec=None):
+	spec = spec or _thirteenth_spec()
 	_require_voucher_permission("create")
-	context = _load_context(date_from, date_to, branch, entitlement_year, company=company)
-	if not context["enabled"]:
+	context = _load_context(date_from, date_to, branch, entitlement_year, company=company, spec=spec)
+	if spec["require_enabled"] and not context["enabled"]:
 		frappe.throw(_("Enable 13th month in Payroll Settings."))
-	rows = _project_context(context)
-	frappe.db.savepoint("ph_13th_batch")
+	rows = _project_context(context, spec)
+	savepoint = spec["savepoint"]
+	frappe.db.savepoint(savepoint)
 	created = []
 	updated = []
 	zeroed = []
 	skipped = []
 	try:
 		for row in rows:
-			outcome = _apply_employee(row, context)
+			outcome = _apply_employee(row, context, spec)
 			if outcome["action"] == "create_draft":
 				created.append(outcome["voucher"])
 			elif outcome["action"] == "update_draft":
@@ -68,7 +87,7 @@ def generate_13th_month(date_from, date_to, branch=None, entitlement_year=None, 
 				zeroed.extend(outcome.get("zeroed") or [])
 				skipped.append(outcome)
 	except Exception:
-		frappe.db.rollback(save_point="ph_13th_batch")
+		frappe.db.rollback(save_point=savepoint)
 		raise
 	return {
 		"created": created,
@@ -79,13 +98,22 @@ def generate_13th_month(date_from, date_to, branch=None, entitlement_year=None, 
 	}
 
 
-def populate_13th_month_voucher(voucher):
-	"""Fill one draft 13th-month voucher from historical earnings."""
-	if canonical_run_type(getattr(voucher, "run_type", None)) != RUN_13TH:
-		frappe.throw(_("This voucher is not a 13th-month payroll."))
+def populate_13th_month_voucher(voucher, spec=None):
+	"""Fill one draft 13th-month or bonus voucher from historical earnings."""
+	spec = spec or _thirteenth_spec()
+	kind = canonical_run_type(getattr(voucher, "run_type", None))
+	if kind != spec["run_type"]:
+		if spec["run_type"] == RUN_13TH:
+			frappe.throw(_("This voucher is not a 13th-month payroll."))
+		frappe.throw(_("This voucher is not a bonus payroll."))
 	if cint(getattr(voucher, "docstatus", 0)) != 0:
+		if spec["run_type"] == RUN_13TH:
+			frappe.throw(
+				_("Submitted 13th-month payroll cannot be recomputed. Use an adjustment or amendment."),
+				title=_("Payroll Locked"),
+			)
 		frappe.throw(
-			_("Submitted 13th-month payroll cannot be recomputed. Use an adjustment or amendment."),
+			_("Submitted bonus payroll cannot be recomputed. Use an adjustment or amendment."),
 			title=_("Payroll Locked"),
 		)
 	preview = preview_13th_month(
@@ -94,6 +122,7 @@ def populate_13th_month_voucher(voucher):
 		branch=voucher.branch,
 		entitlement_year=getdate(voucher.date_to).year,
 		only_employee=voucher.employee,
+		spec=spec,
 	)
 	match = None
 	for row in preview["employees"]:
@@ -101,27 +130,34 @@ def populate_13th_month_voucher(voucher):
 			match = row
 			break
 	if not match:
-		frappe.throw(_("No 13th-month projection was found for this employee."))
+		if spec["run_type"] == RUN_13TH:
+			frappe.throw(_("No 13th-month projection was found for this employee."))
+		frappe.throw(_("No bonus projection was found for this employee."))
 	if match["decision"] in ("skip_settled", "skip_duplicate_period"):
 		_write_amounts(voucher, {
 			"outstanding_gross": 0,
 			"taxable_excess": 0,
 			"withholding": 0,
 			"estimated_net": 0,
-		})
+		}, spec)
 		return match
 	if match["decision"] not in ("create_draft", "update_draft"):
 		blocked = ", ".join(
 			warning.get("code") for warning in match["warnings"] if warning.get("severity") == "blocking"
 		) or match["decision"]
-		frappe.throw(_("13th-month recompute did not change this voucher: {0}").format(blocked))
-	_write_amounts(voucher, match)
+		if spec["run_type"] == RUN_13TH:
+			frappe.throw(_("13th-month recompute did not change this voucher: {0}").format(blocked))
+		frappe.throw(_("Bonus recompute did not change this voucher: {0}").format(blocked))
+	_write_amounts(voucher, match, spec)
 	return match
 
 
-def _apply_employee(row, context):
+def _apply_employee(row, context, spec=None):
+	spec = spec or _thirteenth_spec()
 	frappe.db.sql("SELECT name FROM `tabEmployee` WHERE name = %s FOR UPDATE", (row["employee"],))
-	existing = _locked_period_vouchers(row["employee"], context["accrual_from"], context["accrual_to"])
+	existing = _locked_period_vouchers(
+		row["employee"], context["accrual_from"], context["accrual_to"], spec["run_type"]
+	)
 	submitted = [name for name, docstatus in existing if int(docstatus) == 1]
 	drafts = [name for name, docstatus in existing if int(docstatus) == 0]
 	decision = row["decision"]
@@ -137,8 +173,8 @@ def _apply_employee(row, context):
 		document.date_from = context["accrual_from"]
 		document.date_to = context["accrual_to"]
 		document.branch = row["reporting_branch"]
-		document.run_type = RUN_13TH
-		_write_amounts(document, row)
+		document.run_type = spec["run_type"]
+		_write_amounts(document, row, spec)
 		document.insert()
 		return {"action": "create_draft", "voucher": document.name, "employee": row["employee"]}
 	if decision == "update_draft":
@@ -149,12 +185,12 @@ def _apply_employee(row, context):
 				"employee": row["employee"],
 				"reason": "period already submitted",
 			}
-		_write_amounts(document, row)
+		_write_amounts(document, row, spec)
 		document.save()
 		return {"action": "update_draft", "voucher": document.name, "employee": row["employee"]}
 	zeroed = []
 	if decision in ("skip_settled", "skip_duplicate_period"):
-		zeroed = _zero_stale_drafts(drafts)
+		zeroed = _zero_stale_drafts(drafts, spec)
 	return {
 		"action": decision,
 		"employee": row["employee"],
@@ -165,8 +201,9 @@ def _apply_employee(row, context):
 	}
 
 
-def _zero_stale_drafts(names):
+def _zero_stale_drafts(names, spec=None):
 	"""A draft left at the old amount could still be submitted after the entitlement is settled."""
+	spec = spec or _thirteenth_spec()
 	cleared = {
 		"outstanding_gross": 0,
 		"taxable_excess": 0,
@@ -176,15 +213,16 @@ def _zero_stale_drafts(names):
 	zeroed = []
 	for name in names or []:
 		document = frappe.get_doc("Payroll Voucher", name)
-		if cint(document.docstatus) != 0 or canonical_run_type(document.run_type) != RUN_13TH:
+		if cint(document.docstatus) != 0 or canonical_run_type(document.run_type) != spec["run_type"]:
 			continue
-		_write_amounts(document, cleared)
+		_write_amounts(document, cleared, spec)
 		document.save()
 		zeroed.append(document.name)
 	return zeroed
 
 
-def _write_amounts(voucher, row):
+def _write_amounts(voucher, row, spec=None):
+	spec = spec or _thirteenth_spec()
 	for field in (
 		"total_basic_pay",
 		"total_overtime_pay",
@@ -212,13 +250,23 @@ def _write_amounts(voucher, row):
 	voucher.set("items", [])
 	if voucher.meta.has_field("deductions"):
 		voucher.set("deductions", [])
-	voucher.thirteenth_month_pay = row["outstanding_gross"]
+	if spec["run_type"] == RUN_BONUS:
+		if voucher.meta.has_field("thirteenth_month_pay"):
+			voucher.thirteenth_month_pay = 0
+		voucher.bonus_pay = row["outstanding_gross"]
+		voucher.bonus_percent = float(spec["percent"])
+	else:
+		voucher.thirteenth_month_pay = row["outstanding_gross"]
+		if voucher.meta.has_field("bonus_pay"):
+			voucher.bonus_pay = 0
+		if voucher.meta.has_field("bonus_percent"):
+			voucher.bonus_percent = 0
 	voucher.taxable_income = row["taxable_excess"]
 	voucher.tax = row["withholding"]
 	voucher.net_pay = row["estimated_net"]
 
 
-def _locked_period_vouchers(employee, date_from, date_to):
+def _locked_period_vouchers(employee, date_from, date_to, run_type=RUN_13TH):
 	return frappe.db.sql(
 		"""
 		SELECT name, docstatus
@@ -226,15 +274,16 @@ def _locked_period_vouchers(employee, date_from, date_to):
 		WHERE employee = %s
 			AND date_from = %s
 			AND date_to = %s
-			AND IFNULL(run_type, '') = '13th Month'
+			AND IFNULL(run_type, '') = %s
 			AND docstatus < 2
 		FOR UPDATE
 		""",
-		(employee, date_from, date_to),
+		(employee, date_from, date_to, run_type),
 	)
 
 
-def _load_context(date_from, date_to, branch, entitlement_year, only_employee=None, company=None):
+def _load_context(date_from, date_to, branch, entitlement_year, only_employee=None, company=None, spec=None):
+	spec = spec or _thirteenth_spec()
 	_require_voucher_permission("read")
 	if not date_from or not date_to:
 		frappe.throw(_("Accrual From and Accrual To are required."))
@@ -269,7 +318,7 @@ def _load_context(date_from, date_to, branch, entitlement_year, only_employee=No
 			frappe.throw(_("Select a branch. This user cannot preview every branch."))
 
 	enabled, include_special, components = _thirteenth_month_settings()
-	if not enabled:
+	if spec["require_enabled"] and not enabled:
 		frappe.throw(_("Enable 13th month in Payroll Settings."))
 	employees = _employees_for_company(company)
 	if only_employee:
@@ -310,15 +359,17 @@ def _load_context(date_from, date_to, branch, entitlement_year, only_employee=No
 	}
 
 
-def _project_context(context):
+def _project_context(context, spec=None):
+	spec = spec or _thirteenth_spec()
 	duplicates = _duplicate_index(context["all_employees"])
 	vouchers_by_employee = _load_vouchers([row.name for row in context["employees"]])
 	rows = []
 	for employee in context["employees"]:
 		payload = _employee_payload(employee)
 		history = vouchers_by_employee.get(employee.name) or []
-		earnings = [row for row in history if canonical_run_type(row.get("run_type")) != RUN_13TH]
-		prior = [row for row in history if canonical_run_type(row.get("run_type")) == RUN_13TH]
+		earnings, prior, other_benefits, other_taxable = _split_benefit_history(
+			history, spec["run_type"], context["entitlement_year"]
+		)
 		ytd_taxable = _ytd_taxable(earnings, context["entitlement_year"])
 		is_mwe = bool(payload.get("is_mwe") or payload.get("withholding_tax_exempt"))
 		rows.append(
@@ -337,9 +388,42 @@ def _project_context(context):
 				ytd_taxable=ytd_taxable,
 				is_mwe=is_mwe,
 				duplicate_ids=duplicates.get(employee.name),
+				percent=spec.get("percent"),
+				payment_run_type=spec["run_type"],
+				payment_field=spec["payment_field"],
+				other_benefits=other_benefits,
+				other_taxable=other_taxable,
 			)
 		)
 	return rows
+
+
+def _split_benefit_history(history, payment_run_type, entitlement_year):
+	"""Separate earnings, same-run payments, and the other benefit already paid.
+
+	13th month and bonus share the statutory exemption. Only a payment of the
+	run being projected reduces the outstanding amount.
+	"""
+	other_type = RUN_BONUS if payment_run_type == RUN_13TH else RUN_13TH
+	other_field = "bonus_pay" if other_type == RUN_BONUS else "thirteenth_month_pay"
+	earnings = []
+	prior = []
+	other_benefits = 0.0
+	other_taxable = 0.0
+	for row in history:
+		kind = canonical_run_type(row.get("run_type"))
+		if kind == payment_run_type:
+			prior.append(row)
+			continue
+		if kind == other_type:
+			if int(row.get("docstatus") or 0) == 1:
+				paid_on = row.get("date_to")
+				if paid_on and getdate(paid_on).year == int(entitlement_year):
+					other_benefits += flt(row.get(other_field))
+					other_taxable += flt(row.get("taxable_income"))
+			continue
+		earnings.append(row)
+	return earnings, prior, other_benefits, other_taxable
 
 
 def _employee_payload(employee):
@@ -381,6 +465,11 @@ def _load_vouchers(employee_names):
 	if frappe.db.has_column("Branch", "company"):
 		company_select = ", br.company AS branch_company"
 		company_join = "LEFT JOIN `tabBranch` br ON br.name = pv.branch"
+	bonus_select = ""
+	if frappe.db.has_column("Payroll Voucher", "bonus_pay"):
+		bonus_select += ", pv.bonus_pay"
+	if frappe.db.has_column("Payroll Voucher", "bonus_percent"):
+		bonus_select += ", pv.bonus_percent"
 	item_select = ", ".join("pi.`{0}`".format(field) for field in item_fields)
 	rows = frappe.db.sql(
 		"""
@@ -397,6 +486,7 @@ def _load_vouchers(employee_names):
 			pv.net_pay,
 			pv.taxable_income,
 			pv.tax
+			{bonus_select}
 			{workflow}
 			{company_select},
 			pi.name AS item_name,
@@ -409,6 +499,7 @@ def _load_vouchers(employee_names):
 		WHERE pv.employee IN %(employees)s
 			AND pv.docstatus < 2
 		""".format(
+			bonus_select=bonus_select,
 			workflow=workflow,
 			company_select=company_select,
 			item_select=item_select,
@@ -434,6 +525,8 @@ def _load_vouchers(employee_names):
 				"date_to": row.date_to,
 				"total_basic_pay": row.total_basic_pay,
 				"thirteenth_month_pay": row.thirteenth_month_pay,
+				"bonus_pay": row.get("bonus_pay"),
+				"bonus_percent": row.get("bonus_percent"),
 				"net_pay": row.net_pay,
 				"taxable_income": row.taxable_income,
 				"tax": row.tax,

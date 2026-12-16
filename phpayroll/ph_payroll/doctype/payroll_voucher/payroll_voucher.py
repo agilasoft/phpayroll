@@ -10,6 +10,7 @@ from frappe.utils import cint, flt, getdate, add_days, get_datetime, time_diff_i
 
 RUN_TYPE_REGULAR = "Regular"
 RUN_TYPE_13TH = "13th Month"
+RUN_TYPE_BONUS = "Bonus"
 RUN_TYPE_SPECIAL = "Special"
 
 THIRTEENTH_MONTH_ITEM_FIELDS = frozenset({
@@ -19,7 +20,13 @@ THIRTEENTH_MONTH_ITEM_FIELDS = frozenset({
 
 class PayrollVoucher(Document):
 	def validate(self):
-		if (getattr(self, "run_type", None) or RUN_TYPE_REGULAR) == RUN_TYPE_13TH:
+		run_type = getattr(self, "run_type", None) or RUN_TYPE_REGULAR
+		if run_type == RUN_TYPE_BONUS:
+			from phpayroll.ph_payroll.bonus_run import normalize_bonus_percent
+
+			self.bonus_percent = float(normalize_bonus_percent(getattr(self, "bonus_percent", None)))
+			return
+		if run_type == RUN_TYPE_13TH:
 			return
 		if frappe.flags.get("in_migrate") or frappe.flags.get("ignore_payroll_period_lock"):
 			return
@@ -184,6 +191,10 @@ def recompute_payroll_voucher(voucher_name):
         run_type = RUN_TYPE_REGULAR
     if run_type == RUN_TYPE_13TH:
         populate_13th_month_voucher(voucher)
+    elif run_type == RUN_TYPE_BONUS:
+        from phpayroll.ph_payroll.bonus_run import populate_bonus_voucher
+
+        populate_bonus_voucher(voucher)
     elif run_type == RUN_TYPE_SPECIAL:
         frappe.throw(_("Special payroll has no recomputation engine."))
     elif run_type != RUN_TYPE_REGULAR:
@@ -232,6 +243,37 @@ def run_13th_month(date_from, date_to, branch=None, entitlement_year=None, confi
         company=company or None,
     )
     return result
+
+
+@frappe.whitelist()
+def preview_bonus(date_from, date_to, bonus_percent, branch=None, entitlement_year=None, company=None):
+    """Read-only bonus preview. Does not insert, update, or submit."""
+    from phpayroll.ph_payroll.bonus_run import preview_bonus as build_preview
+
+    return build_preview(
+        date_from,
+        date_to,
+        bonus_percent,
+        branch=branch or None,
+        entitlement_year=entitlement_year,
+        company=company or None,
+    )
+
+
+@frappe.whitelist()
+def run_bonus(date_from, date_to, bonus_percent, branch=None, entitlement_year=None, confirmed=0, company=None):
+    from phpayroll.ph_payroll.bonus_run import generate_bonus
+
+    if not cint(confirmed):
+        frappe.throw(_("Preview bonus and confirm before generating vouchers."))
+    return generate_bonus(
+        date_from,
+        date_to,
+        bonus_percent,
+        branch=branch or None,
+        entitlement_year=entitlement_year,
+        company=company or None,
+    )
 
 
 def _run_type_clause(run_type):
@@ -392,6 +434,10 @@ def populate_items(voucher):
     if run_type == RUN_TYPE_13TH:
         frappe.throw(
             _("Run Type is 13th Month. Use Recompute Payroll to refresh 13th month amounts.")
+        )
+    if run_type == RUN_TYPE_BONUS:
+        frappe.throw(
+            _("Run Type is Bonus. Use Recompute Payroll to refresh bonus amounts.")
         )
     if run_type != RUN_TYPE_REGULAR:
         frappe.throw(_("Run Type {0} cannot be computed with the regular payroll engine.").format(run_type))

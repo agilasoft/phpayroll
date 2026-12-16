@@ -21,6 +21,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 RUN_REGULAR = "Regular"
 RUN_13TH = "13th Month"
+RUN_BONUS = "Bonus"
 RUN_SPECIAL = "Special"
 RUN_REVIEW = "Review"
 STATUTORY_EXEMPTION = Decimal("90000")
@@ -53,7 +54,7 @@ def as_date(value):
 
 def canonical_run_type(value):
 	text = ("" if value is None else str(value)).strip()
-	if text in (RUN_REGULAR, RUN_13TH, RUN_SPECIAL):
+	if text in (RUN_REGULAR, RUN_13TH, RUN_BONUS, RUN_SPECIAL):
 		return text
 	if text == "":
 		return RUN_REGULAR
@@ -202,15 +203,18 @@ def contribution_basic_amount(rows, window_start=None, window_end=None, skip_dat
 	"""Basic pay for the end-of-month contribution basis.
 
 	Regular, Special, and blank rows keep their stored totals, including drafts,
-	unless a submitted Review voucher overlaps them. Draft and cancelled Review
-	rows are ignored. Submitted Review basic is added for days that are not
-	already covered by a submitted regular voucher.
+	unless a submitted Review voucher overlaps them. 13th-month and bonus rows
+	are ignored. Draft and cancelled Review rows are ignored. Submitted Review
+	basic is added for days that are not already covered by a submitted regular
+	voucher.
 	"""
 	window_start = as_date(window_start) if window_start else None
 	window_end = as_date(window_end) if window_end else None
 	reviews = []
 	others = []
 	for row in rows or []:
+		if canonical_run_type(row.get("run_type")) in (RUN_13TH, RUN_BONUS):
+			continue
 		if (row.get("run_type") or "").strip() == RUN_REVIEW:
 			if _docstatus(row) == 1:
 				reviews.append(row)
@@ -252,6 +256,18 @@ def earnings_run_allowed(run_type, include_special):
 
 def gross_entitlement(eligible_basic):
 	return money(_dec(eligible_basic) / Decimal("12"))
+
+
+def bonus_gross(eligible_basic, percent):
+	"""Percent of one month of included earnings.
+
+	The month is the same twelfth used for 13th month. 100 pays that amount.
+	50 pays half of it. The percent does not replace the twelfth.
+	"""
+	rate = _dec(percent)
+	if rate < 0:
+		rate = Decimal("0")
+	return money(_dec(eligible_basic) * rate / Decimal("100") / Decimal("12"))
 
 
 def outstanding_gross(gross, prior_payments):
@@ -458,7 +474,7 @@ def ranges_overlap(left_from, left_to, right_from, right_to):
 
 
 def regular_overlap_blocks(other_run_type):
-	"""13th-month and Special vouchers do not block a regular payroll run.
+	"""13th-month, bonus, and Special vouchers do not block a regular payroll run.
 
 	Unclassified Review rows do. They occupy the dates until someone classifies them.
 	"""
@@ -472,6 +488,8 @@ def recompute_allowed(docstatus, run_type, engine):
 	kind = canonical_run_type(run_type)
 	if kind == RUN_13TH:
 		return engine == RUN_13TH
+	if kind == RUN_BONUS:
+		return engine == RUN_BONUS
 	if kind == RUN_SPECIAL:
 		return engine == RUN_SPECIAL
 	if kind == RUN_REGULAR:
@@ -511,9 +529,23 @@ def project_employee(
 	ytd_taxable=0,
 	is_mwe=False,
 	duplicate_ids=None,
+	percent=None,
+	payment_run_type=None,
+	payment_field=None,
+	other_benefits=0,
+	other_taxable=0,
 ):
-	"""Project one employee's 13th-month position from saved vouchers."""
+	"""Project one employee's 13th-month or bonus position from saved vouchers.
+
+	percent scales a bonus. None keeps the statutory twelfth. payment_run_type
+	selects which prior vouchers reduce the outstanding amount. other_benefits
+	is 13th-month pay already counted against the shared exemption, or the
+	reverse when this projection is 13th month and a bonus was already paid.
+	"""
 	components = list(components or ["basic_pay"])
+	payment_run_type = payment_run_type or RUN_13TH
+	payment_field = payment_field or "thirteenth_month_pay"
+	benefit_label = "bonus" if payment_run_type == RUN_BONUS else "13th-month"
 	accrual_from = as_date(accrual_from)
 	accrual_to = as_date(accrual_to)
 	exemption_amount = _dec(STATUTORY_EXEMPTION if exemption is None else exemption)
@@ -602,27 +634,38 @@ def project_employee(
 			"employees": list(duplicate_ids),
 		})
 
-	gross = gross_entitlement(submitted)
+	def _projected_gross(amount):
+		if percent is None:
+			return gross_entitlement(amount)
+		return bonus_gross(amount, percent)
+
+	gross = _projected_gross(submitted)
 	prior_rows = []
 	prior_total = Decimal("0")
 	draft_payments = []
 	for voucher in prior_vouchers or []:
-		if canonical_run_type(voucher.get("run_type")) != RUN_13TH:
+		if canonical_run_type(voucher.get("run_type")) != payment_run_type:
 			continue
 		if int(voucher.get("docstatus") or 0) == 2:
 			continue
 		paid_on = as_date(voucher.get("date_to"))
 		if paid_on is None or paid_on.year != int(entitlement_year):
 			continue
-		amount = _dec(voucher.get("thirteenth_month_pay"))
+		amount = _dec(voucher.get(payment_field))
 		if amount <= 0:
 			amount = _dec(voucher.get("net_pay"))
 			if amount > 0:
+				if payment_field == "thirteenth_month_pay":
+					message = "Prior 13th-month voucher has no thirteenth_month_pay; net pay was used."
+				else:
+					message = "Prior {0} voucher has no {1}; net pay was used.".format(
+						benefit_label, payment_field
+					)
 				warnings.append({
 					"code": "unreconciled_prior_payment",
 					"severity": "warning",
 					"voucher": voucher.get("name"),
-					"message": "Prior 13th-month voucher has no thirteenth_month_pay; net pay was used.",
+					"message": message,
 				})
 		if int(voucher.get("docstatus") or 0) == 1:
 			prior_rows.append(voucher)
@@ -634,7 +677,7 @@ def project_employee(
 	other_drafts = [row for row in draft_payments if row not in same_period_draft]
 	if other_drafts:
 		warnings.append({
-			"code": "unreconciled_draft_13th",
+			"code": "unreconciled_draft_bonus" if payment_run_type == RUN_BONUS else "unreconciled_draft_13th",
 			"severity": "blocking",
 			"vouchers": [row.get("name") for row in other_drafts],
 		})
@@ -651,7 +694,7 @@ def project_employee(
 		})
 
 	outstanding = outstanding_gross(gross, prior_total)
-	excess = taxable_excess(prior_total, outstanding, exemption_amount)
+	excess = taxable_excess(_dec(prior_total) + _dec(other_benefits), outstanding, exemption_amount)
 	withholding = 0.0
 	if is_mwe:
 		withholding = 0.0
@@ -671,7 +714,11 @@ def project_employee(
 			})
 	else:
 		prior_taxable = sum((_dec(voucher.get("taxable_income")) for voucher in prior_rows), Decimal("0"))
-		withholding = marginal_withholding(brackets, _dec(ytd_taxable) + prior_taxable, excess)
+		withholding = marginal_withholding(
+			brackets,
+			_dec(ytd_taxable) + prior_taxable + _dec(other_taxable),
+			excess,
+		)
 		if withholding is None:
 			warnings.append({"code": "missing_tax_table", "severity": "blocking"})
 			withholding = 0.0
@@ -683,7 +730,7 @@ def project_employee(
 			"code": "draft_earnings",
 			"severity": "info",
 			"amount": money(draft),
-			"potential_entitlement": gross_entitlement(draft),
+			"potential_entitlement": _projected_gross(draft),
 		})
 
 	blocking = [row["code"] for row in warnings if row.get("severity") == "blocking"]
@@ -703,12 +750,13 @@ def project_employee(
 		"submitted_basic": money(submitted),
 		"draft_basic": money(draft),
 		"gross_entitlement": gross,
+		"bonus_percent": None if percent is None else float(_dec(percent)),
 		"prior_13th_month": money(prior_total),
 		"outstanding_gross": outstanding,
 		"taxable_excess": excess,
 		"withholding": money(withholding or 0),
 		"estimated_net": net_payable,
-		"potential_draft_entitlement": gross_entitlement(draft),
+		"potential_draft_entitlement": _projected_gross(draft),
 		"warnings": warnings,
 		"decision": decision,
 		"draft_voucher": (same_period_draft[0].get("name") if same_period_draft else None),

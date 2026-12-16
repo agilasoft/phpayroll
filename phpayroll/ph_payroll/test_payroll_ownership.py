@@ -18,9 +18,11 @@ from phpayroll.ph_payroll.migration_classify import classify_historical_voucher
 from phpayroll.ph_payroll.payroll_ownership import CANONICAL_PAYROLL_DOCTYPES
 from phpayroll.ph_payroll.thirteenth_month_calc import (
 	RUN_13TH,
+	RUN_BONUS,
 	RUN_REGULAR,
 	RUN_REVIEW,
 	RUN_SPECIAL,
+	bonus_gross,
 	contribution_basic_amount,
 	duplicate_employee_groups,
 	generation_decision,
@@ -95,6 +97,11 @@ def project(vouchers, prior=None, person=None, **kwargs):
 		ytd_taxable=kwargs.pop("ytd_taxable", 0),
 		is_mwe=kwargs.pop("is_mwe", False),
 		duplicate_ids=kwargs.pop("duplicate_ids", None),
+		percent=kwargs.pop("percent", None),
+		payment_run_type=kwargs.pop("payment_run_type", None),
+		payment_field=kwargs.pop("payment_field", None),
+		other_benefits=kwargs.pop("other_benefits", 0),
+		other_taxable=kwargs.pop("other_taxable", 0),
 	)
 
 
@@ -274,6 +281,93 @@ class TestEntitlementMath(unittest.TestCase):
 		codes = [warning["code"] for warning in row["warnings"]]
 		self.assertIn("missing_payroll", codes)
 
+	def test_bonus_percent_scales_one_month_of_included_earnings(self):
+		self.assertEqual(bonus_gross(144000, 100), 12000)
+		self.assertEqual(bonus_gross(144000, 50), 6000)
+		self.assertEqual(bonus_gross(100000, 100), 8333.33)
+		self.assertEqual(bonus_gross(120000, 10), 1000)
+		self.assertEqual(bonus_gross(144000, 0), 0)
+		self.assertEqual(bonus_gross(144000, -10), 0)
+		row = project(
+			[voucher("V", 144000)],
+			percent=50,
+			payment_run_type=RUN_BONUS,
+			payment_field="bonus_pay",
+		)
+		self.assertEqual(row["gross_entitlement"], 6000)
+		self.assertEqual(row["bonus_percent"], 50.0)
+		self.assertEqual(row["outstanding_gross"], 6000)
+		self.assertEqual(row["decision"], "create_draft")
+
+	def test_prior_bonus_reduces_outstanding_and_13th_month_does_not(self):
+		prior_bonus = {
+			"name": "B-1",
+			"run_type": "Bonus",
+			"docstatus": 1,
+			"date_from": "2026-01-01",
+			"date_to": "2026-06-30",
+			"bonus_pay": 3000,
+			"net_pay": 3000,
+		}
+		prior_13th = {
+			"name": "TM-1",
+			"run_type": "13th Month",
+			"docstatus": 1,
+			"date_from": "2026-01-01",
+			"date_to": "2026-12-15",
+			"thirteenth_month_pay": 12000,
+			"net_pay": 12000,
+		}
+		row = project(
+			[voucher("V", 144000)],
+			prior=[prior_bonus, prior_13th],
+			percent=100,
+			payment_run_type=RUN_BONUS,
+			payment_field="bonus_pay",
+			other_benefits=12000,
+		)
+		self.assertEqual(row["gross_entitlement"], 12000)
+		self.assertEqual(row["prior_13th_month"], 3000)
+		self.assertEqual(row["outstanding_gross"], 9000)
+		self.assertEqual(row["taxable_excess"], 0)
+
+	def test_bonus_earnings_are_not_part_of_the_13th_month_base(self):
+		row = project([
+			voucher("paid", 144000),
+			voucher("bonus", 80000, run_type="Bonus"),
+		])
+		self.assertEqual(row["submitted_basic"], 144000)
+		self.assertEqual(row["gross_entitlement"], 12000)
+		self.assertIsNone(row["bonus_percent"])
+
+	def test_paid_bonus_consumes_exemption_without_reducing_13th_month(self):
+		row = project(
+			[voucher("V", 1200000)],
+			other_benefits=100000,
+			tax_enabled=False,
+		)
+		self.assertEqual(row["gross_entitlement"], 100000)
+		self.assertEqual(row["outstanding_gross"], 100000)
+		self.assertEqual(row["taxable_excess"], 100000)
+		self.assertEqual(row["withholding"], 0)
+
+	def test_bonus_shares_the_13th_month_exemption(self):
+		row = project(
+			[voucher("V", 1200000)],
+			percent=100,
+			payment_run_type=RUN_BONUS,
+			payment_field="bonus_pay",
+			other_benefits=100000,
+			other_taxable=10000,
+			tax_enabled=True,
+			brackets=TRAIN_BRACKETS,
+			ytd_taxable=240000,
+		)
+		self.assertEqual(row["gross_entitlement"], 100000)
+		self.assertEqual(row["taxable_excess"], 100000)
+		self.assertEqual(row["withholding"], 15000)
+		self.assertEqual(row["estimated_net"], 85000)
+
 
 class TestSafetyDecisions(unittest.TestCase):
 	def test_generation_does_not_duplicate_a_settled_period(self):
@@ -287,6 +381,9 @@ class TestSafetyDecisions(unittest.TestCase):
 		self.assertFalse(recompute_allowed(1, RUN_13TH, RUN_13TH))
 		self.assertFalse(recompute_allowed(0, RUN_13TH, RUN_REGULAR))
 		self.assertTrue(recompute_allowed(0, RUN_13TH, RUN_13TH))
+		self.assertTrue(recompute_allowed(0, RUN_BONUS, RUN_BONUS))
+		self.assertFalse(recompute_allowed(0, RUN_BONUS, RUN_13TH))
+		self.assertFalse(recompute_allowed(0, RUN_13TH, RUN_BONUS))
 		self.assertTrue(recompute_allowed(0, "", RUN_REGULAR))
 		self.assertFalse(recompute_allowed(0, RUN_REGULAR, RUN_13TH))
 		self.assertFalse(recompute_allowed(0, RUN_SPECIAL, RUN_REGULAR))
@@ -295,6 +392,7 @@ class TestSafetyDecisions(unittest.TestCase):
 		for value in (None, "", "Regular"):
 			self.assertTrue(is_legacy_regular_run_type(value))
 		self.assertFalse(is_legacy_regular_run_type("13th Month"))
+		self.assertFalse(is_legacy_regular_run_type("Bonus"))
 		self.assertFalse(is_legacy_regular_run_type("Special"))
 		self.assertFalse(is_legacy_regular_run_type("Review"))
 		regular_sql = legacy_regular_run_type_sql("run_type")
@@ -303,9 +401,18 @@ class TestSafetyDecisions(unittest.TestCase):
 		contribution_sql = legacy_contribution_run_type_sql("pv.run_type")
 		self.assertIn("pv.run_type = ''", contribution_sql)
 		self.assertNotIn("13th Month", contribution_sql)
+		self.assertNotIn("Bonus", contribution_sql)
+
+	def test_bonus_is_not_a_contribution_base(self):
+		self.assertEqual(contribution_basic_amount([
+			{"run_type": "Bonus", "docstatus": 1, "date_from": "2026-06-01", "date_to": "2026-06-30", "total_basic_pay": 50000},
+			{"run_type": "13th Month", "docstatus": 1, "date_from": "2026-06-01", "date_to": "2026-06-30", "total_basic_pay": 40000},
+			{"run_type": "Regular", "docstatus": 1, "date_from": "2026-06-01", "date_to": "2026-06-15", "total_basic_pay": 8000},
+		], "2026-06-01", "2026-06-30"), 8000)
 
 	def test_thirteenth_month_does_not_block_regular_payroll(self):
 		self.assertFalse(regular_overlap_blocks(RUN_13TH))
+		self.assertFalse(regular_overlap_blocks(RUN_BONUS))
 		self.assertFalse(regular_overlap_blocks(RUN_SPECIAL))
 		self.assertTrue(regular_overlap_blocks(RUN_REGULAR))
 		self.assertTrue(regular_overlap_blocks(""))
@@ -321,9 +428,16 @@ class TestSafetyDecisions(unittest.TestCase):
 		for token in (".insert(", ".save(", "UPDATE ", "DELETE "):
 			self.assertNotIn(token, preview)
 		generate = source.split("def generate_13th_month", 1)[1].split("def populate_13th_month_voucher", 1)[0]
-		self.assertIn('savepoint("ph_13th_batch")', generate)
-		self.assertIn('rollback(save_point="ph_13th_batch")', generate)
+		self.assertIn("frappe.db.savepoint(savepoint)", generate)
+		self.assertIn("frappe.db.rollback(save_point=savepoint)", generate)
+		self.assertIn('"ph_13th_batch"', source)
 		self.assertIn("FOR UPDATE", source)
+		bonus = Path(__file__).resolve().parents[1].joinpath("ph_payroll", "bonus_run.py").read_text()
+		bonus_preview = bonus.split("def preview_bonus", 1)[1].split("def generate_bonus", 1)[0]
+		for token in (".insert(", ".save(", "UPDATE ", "DELETE "):
+			self.assertNotIn(token, bonus_preview)
+		self.assertIn('"ph_bonus_batch"', bonus)
+		self.assertIn("normalize_bonus_percent", bonus_preview)
 		regular = Path(__file__).resolve().parents[1].joinpath(
 			"ph_payroll", "doctype", "payroll_voucher", "payroll_voucher.py"
 		).read_text()
@@ -437,7 +551,7 @@ class TestMigrationClassification(unittest.TestCase):
 		self.assertEqual(decision["run_type"], "Regular")
 
 	def test_populated_run_type_is_preserved(self):
-		for run_type in ("13th Month", "Special", "Review"):
+		for run_type in ("13th Month", "Bonus", "Special", "Review"):
 			decision = classify_historical_voucher("legacy name", run_type, total_basic_pay=15000)
 			self.assertEqual(decision["action"], "preserve")
 			self.assertEqual(decision["run_type"], run_type)
@@ -452,6 +566,13 @@ class TestMigrationClassification(unittest.TestCase):
 	def test_thirteenth_month_evidence_is_not_marked_regular(self):
 		decision = classify_historical_voucher("EMP 2026-12-15", "", thirteenth_month_pay=12000)
 		self.assertEqual(decision["run_type"], "13th Month")
+
+	def test_bonus_name_is_not_marked_regular(self):
+		decision = classify_historical_voucher("EMP-2026-12-31-Bonus", "")
+		self.assertEqual(decision["action"], "set")
+		self.assertEqual(decision["run_type"], "Bonus")
+		mixed = classify_historical_voucher("EMP-2026-12-31-Bonus", "", total_basic_pay=1000)
+		self.assertEqual(mixed["action"], "review")
 
 	def test_mixed_evidence_is_not_silently_classified(self):
 		decision = classify_historical_voucher(

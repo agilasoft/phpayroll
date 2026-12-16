@@ -1,65 +1,90 @@
 function open_thirteenth_month_dialog(listview, allow_generate) {
+	open_benefit_dialog(listview, allow_generate, "13th");
+}
+
+function open_benefit_dialog(listview, allow_generate, kind) {
+	const bonus = kind === "bonus";
 	const year = frappe.datetime.get_today().slice(0, 4);
+	const fields = [
+		{
+			fieldname: "entitlement_year",
+			fieldtype: "Int",
+			label: __("Entitlement Year"),
+			default: year,
+			reqd: 1,
+		},
+		{
+			fieldname: "date_from",
+			fieldtype: "Date",
+			label: __("Accrual From"),
+			default: year + "-01-01",
+			reqd: 1,
+		},
+		{
+			fieldname: "date_to",
+			fieldtype: "Date",
+			label: __("Accrual To"),
+			default: year + "-12-31",
+			reqd: 1,
+		},
+	];
+	if (bonus) {
+		fields.push({
+			fieldname: "bonus_percent",
+			fieldtype: "Float",
+			label: __("Bonus %"),
+			reqd: 1,
+			description: __(
+				"Percent of one month of included earnings, using the same base as 13th month. 100 pays the same amount as 13th month. 50 pays half."
+			),
+		});
+	}
+	fields.push(
+		{
+			fieldname: "all_branches",
+			fieldtype: "Check",
+			label: __("All branches of this employer"),
+		},
+		{
+			fieldname: "company",
+			fieldtype: "Link",
+			label: __("Company"),
+			options: "Company",
+			depends_on: "eval:doc.all_branches",
+			mandatory_depends_on: "eval:doc.all_branches",
+		},
+		{
+			fieldname: "branch",
+			fieldtype: "Link",
+			label: __("Reporting Branch"),
+			options: "Branch",
+			depends_on: "eval:!doc.all_branches",
+			mandatory_depends_on: "eval:!doc.all_branches",
+		}
+	);
 	const dialog = new frappe.ui.Dialog({
-		title: __("13th Month"),
-		fields: [
-			{
-				fieldname: "entitlement_year",
-				fieldtype: "Int",
-				label: __("Entitlement Year"),
-				default: year,
-				reqd: 1,
-			},
-			{
-				fieldname: "date_from",
-				fieldtype: "Date",
-				label: __("Accrual From"),
-				default: year + "-01-01",
-				reqd: 1,
-			},
-			{
-				fieldname: "date_to",
-				fieldtype: "Date",
-				label: __("Accrual To"),
-				default: year + "-12-31",
-				reqd: 1,
-			},
-			{
-				fieldname: "all_branches",
-				fieldtype: "Check",
-				label: __("All branches of this employer"),
-			},
-			{
-				fieldname: "company",
-				fieldtype: "Link",
-				label: __("Company"),
-				options: "Company",
-				depends_on: "eval:doc.all_branches",
-				mandatory_depends_on: "eval:doc.all_branches",
-			},
-			{
-				fieldname: "branch",
-				fieldtype: "Link",
-				label: __("Reporting Branch"),
-				options: "Branch",
-				depends_on: "eval:!doc.all_branches",
-				mandatory_depends_on: "eval:!doc.all_branches",
-			},
-		],
+		title: bonus ? __("Bonus") : __("13th Month"),
+		fields: fields,
 		primary_action_label: __("Preview"),
 		primary_action: function (values) {
+			const args = {
+				date_from: values.date_from,
+				date_to: values.date_to,
+				branch: values.all_branches ? null : values.branch,
+				company: values.all_branches ? values.company : null,
+				entitlement_year: values.entitlement_year,
+			};
+			if (bonus) {
+				args.bonus_percent = values.bonus_percent;
+			}
 			frappe.call({
-				method: "phpayroll.ph_payroll.doctype.payroll_voucher.payroll_voucher.preview_13th_month",
-				args: {
-					date_from: values.date_from,
-					date_to: values.date_to,
-					branch: values.all_branches ? null : values.branch,
-					company: values.all_branches ? values.company : null,
-					entitlement_year: values.entitlement_year,
-				},
+				method: bonus
+					? "phpayroll.ph_payroll.doctype.payroll_voucher.payroll_voucher.preview_bonus"
+					: "phpayroll.ph_payroll.doctype.payroll_voucher.payroll_voucher.preview_13th_month",
+				args: args,
 				callback: function (response) {
 					if (response.message) {
-						show_thirteenth_month_preview(listview, response.message, values, allow_generate);
+						show_benefit_preview(listview, response.message, values, allow_generate, kind);
 					}
 				},
 			});
@@ -69,53 +94,72 @@ function open_thirteenth_month_dialog(listview, allow_generate) {
 }
 
 function show_thirteenth_month_preview(listview, preview, values, allow_generate) {
+	show_benefit_preview(listview, preview, values, allow_generate, "13th");
+}
+
+function show_benefit_preview(listview, preview, values, allow_generate, kind) {
+	const bonus = kind === "bonus";
 	const result = new frappe.ui.Dialog({
-		title: __("13th Month preview (not saved)"),
+		title: bonus ? __("Bonus preview (not saved)") : __("13th Month preview (not saved)"),
 		size: "extra-large",
 		fields: [{ fieldtype: "HTML", fieldname: "body" }],
 	});
-	result.fields_dict.body.$wrapper.html(render_thirteenth_month_preview(preview));
+	result.fields_dict.body.$wrapper.html(render_benefit_preview(preview, kind));
 	if (allow_generate) {
 		result.set_primary_action(__("Generate draft vouchers"), function () {
-			frappe.confirm(
-				__("Create or update draft 13th-month vouchers from this preview? Submitted payroll will not be changed."),
-				function () {
-					frappe.call({
-						method: "phpayroll.ph_payroll.doctype.payroll_voucher.payroll_voucher.run_13th_month",
-						args: {
-							date_from: values.date_from,
-							date_to: values.date_to,
-							branch: values.all_branches ? null : values.branch,
-							company: values.all_branches ? values.company : null,
-							entitlement_year: values.entitlement_year,
-							confirmed: 1,
-						},
-						callback: function (response) {
-							if (response.message) {
-								const created = (response.message.created || []).length;
-								const updated = (response.message.updated || []).length;
-								const cleared = (response.message.zeroed || []).length;
-								frappe.msgprint(
-									__("Draft vouchers created: {0}. Updated: {1}. Cleared: {2}.", [created, updated, cleared])
-								);
-							}
-							result.hide();
-							listview.refresh();
-						},
-					});
+			const confirm_message = bonus
+				? __("Create or update draft bonus vouchers from this preview? Submitted payroll will not be changed.")
+				: __("Create or update draft 13th-month vouchers from this preview? Submitted payroll will not be changed.");
+			frappe.confirm(confirm_message, function () {
+				const args = {
+					date_from: values.date_from,
+					date_to: values.date_to,
+					branch: values.all_branches ? null : values.branch,
+					company: values.all_branches ? values.company : null,
+					entitlement_year: values.entitlement_year,
+					confirmed: 1,
+				};
+				if (bonus) {
+					args.bonus_percent = values.bonus_percent;
 				}
-			);
+				frappe.call({
+					method: bonus
+						? "phpayroll.ph_payroll.doctype.payroll_voucher.payroll_voucher.run_bonus"
+						: "phpayroll.ph_payroll.doctype.payroll_voucher.payroll_voucher.run_13th_month",
+					args: args,
+					callback: function (response) {
+						if (response.message) {
+							const created = (response.message.created || []).length;
+							const updated = (response.message.updated || []).length;
+							const cleared = (response.message.zeroed || []).length;
+							frappe.msgprint(
+								__("Draft vouchers created: {0}. Updated: {1}. Cleared: {2}.", [created, updated, cleared])
+							);
+						}
+						result.hide();
+						listview.refresh();
+					},
+				});
+			});
 		});
 	}
 	result.show();
 }
 
 function render_thirteenth_month_preview(preview) {
+	return render_benefit_preview(preview, "13th");
+}
+
+function render_benefit_preview(preview, kind) {
+	const bonus = kind === "bonus";
 	const escape = frappe.utils.escape_html;
 	const money = function (value) {
 		return frappe.format(value || 0, { fieldtype: "Currency" });
 	};
 	let html = '<p class="text-muted">' + __("Confirmed submitted earnings are separate from pending draft earnings. Nothing is saved by this preview.") + "</p>";
+	if (bonus) {
+		html += "<p>" + __("Bonus %: {0}. This is a percent of one month of the included earnings. 100 matches 13th month.", [preview.bonus_percent]) + "</p>";
+	}
 	html += "<table class='table table-bordered table-sm'><thead><tr>";
 	[
 		"Employee ID",
@@ -125,7 +169,7 @@ function render_thirteenth_month_preview(preview) {
 		"Submitted basic",
 		"Draft basic",
 		"Gross entitlement",
-		"Prior 13th month",
+		bonus ? "Prior bonus" : "Prior 13th month",
 		"Outstanding",
 		"Withholding",
 		"Estimated net",
@@ -274,6 +318,14 @@ frappe.listview_settings["Payroll Voucher"] = {
 
 					listview.page.add_menu_item(__("Run 13th Month"), function () {
 						open_thirteenth_month_dialog(listview, true);
+					});
+
+					listview.page.add_menu_item(__("Preview Bonus"), function () {
+						open_benefit_dialog(listview, false, "bonus");
+					});
+
+					listview.page.add_menu_item(__("Run Bonus"), function () {
+						open_benefit_dialog(listview, true, "bonus");
 					});
 				}
 
