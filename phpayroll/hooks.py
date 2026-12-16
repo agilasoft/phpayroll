@@ -43,6 +43,14 @@ override_doctype_class = {
 	"Salary Slip": "phpayroll.overrides.salary_slip.PHSalarySlip",
 }
 
+permission_query_conditions = {
+	"Cash Advance": "phpayroll.ph_payroll.doctype.cash_advance.cash_advance.get_permission_query_conditions",
+}
+
+has_permission = {
+	"Cash Advance": "phpayroll.ph_payroll.doctype.cash_advance.cash_advance.has_permission",
+}
+
 doc_events = {
 	"Role": {
 		"before_validate": "phpayroll.ph_payroll.role_hooks.fill_role_name",

@@ -98,7 +98,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2025-10-04 22:44:37.012989",
+ "modified": "2026-12-10 03:40:00.000000",
  "modified_by": "Administrator",
  "module": "PH Payroll",
  "name": "Cash Advance",
@@ -118,14 +118,12 @@
   },
   {
    "create": 1,
-   "delete": 1,
    "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
    "report": 1,
    "role": "Employee Self Service",
-   "share": 1,
    "write": 1
   },
   {
