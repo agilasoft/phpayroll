@@ -171,18 +171,27 @@ def manual_attendance_time(employee, date, attendance_type, branch=None):
 
 def cash_advance_for_date(employee, date, bucket=None):
 	total = 0
-	parents = frappe.get_all("Cash Advance", filters={"employee": employee}, pluck="name", ignore_permissions=True)
+	# Only submitted advances and positive amounts may reduce pay: drafts are editable by
+	# Employee Self Service, and a negative amount would raise net pay.
+	parents = frappe.get_all(
+		"Cash Advance",
+		filters={"employee": employee, "docstatus": 1},
+		pluck="name",
+		ignore_permissions=True,
+	)
 	for name in parents:
 		liquidations = frappe.get_all(
 			"Cash Advance Liquidation",
-			filters={"parent": name, "date": date},
+			filters={"parent": name, "parenttype": "Cash Advance", "docstatus": 1, "date": date},
 			fields=["amount"],
 			ignore_permissions=True,
 		)
 		for row in liquidations:
 			amount = flt(row.amount)
+			if amount <= 0:
+				continue
 			total += amount
-			if bucket is not None and amount:
+			if bucket is not None:
 				ca = frappe.db.get_value(
 					"Cash Advance", name, ["type", "purpose"], as_dict=True
 				) or {}
