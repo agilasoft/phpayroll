@@ -12,9 +12,10 @@ from __future__ import unicode_literals
 
 RUN_REGULAR = "Regular"
 RUN_13TH = "13th Month"
+RUN_BONUS = "Bonus"
 RUN_SPECIAL = "Special"
 RUN_REVIEW = "Review"
-KNOWN_RUN_TYPES = (RUN_REGULAR, RUN_13TH, RUN_SPECIAL, RUN_REVIEW)
+KNOWN_RUN_TYPES = (RUN_REGULAR, RUN_13TH, RUN_BONUS, RUN_SPECIAL, RUN_REVIEW)
 
 
 def _text(value):
@@ -33,6 +34,8 @@ def _name_hint(name):
 		return RUN_13TH
 	if "13th Month" in text or "13th-month" in text.lower():
 		return RUN_13TH
+	if text.endswith("-" + RUN_BONUS) or text.endswith(" " + RUN_BONUS):
+		return RUN_BONUS
 	if text.endswith("-" + RUN_SPECIAL):
 		return RUN_SPECIAL
 	if text.endswith("-" + RUN_REGULAR):
@@ -55,7 +58,7 @@ def classify_historical_voucher(
 	Financial fields are inputs only. The result never proposes an amount change.
 	"""
 	existing = _text(run_type)
-	if existing in (RUN_13TH, RUN_SPECIAL, RUN_REVIEW):
+	if existing in (RUN_13TH, RUN_BONUS, RUN_SPECIAL, RUN_REVIEW):
 		return {
 			"action": "preserve",
 			"run_type": existing,
@@ -101,11 +104,23 @@ def classify_historical_voucher(
 			"run_type": RUN_REVIEW,
 			"reason": "name marks 13th Month but regular earnings are populated",
 		}
+	if hint == RUN_BONUS and has_regular:
+		return {
+			"action": "review",
+			"run_type": RUN_REVIEW,
+			"reason": "name marks Bonus but regular earnings are populated",
+		}
 	if has_thirteenth or hint == RUN_13TH:
 		return {
 			"action": "set",
 			"run_type": RUN_13TH,
 			"reason": "13th-month evidence without regular earnings",
+		}
+	if hint == RUN_BONUS:
+		return {
+			"action": "set",
+			"run_type": RUN_BONUS,
+			"reason": "name marks Bonus and regular earnings are empty",
 		}
 	if hint == RUN_SPECIAL:
 		return {

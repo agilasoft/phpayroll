@@ -230,7 +230,7 @@ def compute_withholding_tax(voucher):
 		return
 
 	run_type = getattr(voucher, "run_type", None) or "Regular"
-	if run_type == "13th Month":
+	if run_type in ("13th Month", "Bonus"):
 		return
 
 	employee = frappe.get_cached_doc("Employee", voucher.employee)

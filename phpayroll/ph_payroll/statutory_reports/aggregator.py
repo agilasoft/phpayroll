@@ -100,7 +100,7 @@ def _voucher_belongs_in_period(voucher, start, end):
 	if run_type == "Review":
 		return False
 	paid_on = getdate(voucher.get("date_to"))
-	if run_type == "13th Month":
+	if run_type in ("13th Month", "Bonus"):
 		return bool(paid_on) and getdate(start) <= paid_on <= getdate(end)
 	opened = getdate(voucher.get("date_from"))
 	return bool(opened and paid_on) and opened <= getdate(end) and paid_on >= getdate(start)
@@ -112,6 +112,12 @@ def _add_voucher(totals, voucher):
 		return totals
 	if run_type == "13th Month":
 		pay = flt(voucher.get("thirteenth_month_pay") or voucher.get("net_pay"))
+		totals.thirteenth += pay
+		totals.tax += flt(voucher.get("tax"))
+		totals.gross += pay
+		return totals
+	if run_type == "Bonus":
+		pay = flt(voucher.get("bonus_pay") or voucher.get("net_pay"))
 		totals.thirteenth += pay
 		totals.tax += flt(voucher.get("tax"))
 		totals.gross += pay
@@ -192,33 +198,36 @@ def aggregate_employees(company, year, month=None, branch=None):
 		}
 		if branch:
 			vfilters["branch"] = branch
+		voucher_fields = [
+			"employee",
+			"date_from",
+			"date_to",
+			"total_basic_pay",
+			"total_overtime_pay",
+			"total_holiday_pay",
+			"total_incentive",
+			"taxable_income",
+			"tax",
+			"ss_ee",
+			"ss_er",
+			"wisp_ee",
+			"wisp_er",
+			"ec_er",
+			"ph_ee",
+			"ph_er",
+			"hd_ee",
+			"hd_er",
+			"less_cash_advance",
+			"net_pay",
+			"run_type",
+			"thirteenth_month_pay",
+		]
+		if frappe.db.has_column("Payroll Voucher", "bonus_pay"):
+			voucher_fields.append("bonus_pay")
 		for voucher in frappe.get_all(
 			"Payroll Voucher",
 			filters=vfilters,
-			fields=[
-				"employee",
-				"date_from",
-				"date_to",
-				"total_basic_pay",
-				"total_overtime_pay",
-				"total_holiday_pay",
-				"total_incentive",
-				"taxable_income",
-				"tax",
-				"ss_ee",
-				"ss_er",
-				"wisp_ee",
-				"wisp_er",
-				"ec_er",
-				"ph_ee",
-				"ph_er",
-				"hd_ee",
-				"hd_er",
-				"less_cash_advance",
-				"net_pay",
-				"run_type",
-				"thirteenth_month_pay",
-			],
+			fields=voucher_fields,
 		):
 			if not _voucher_belongs_in_period(voucher, start, end):
 				continue

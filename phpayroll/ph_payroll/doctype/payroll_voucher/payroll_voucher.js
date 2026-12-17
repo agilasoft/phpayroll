@@ -6,6 +6,12 @@ frappe.ui.form.on('Payroll Voucher', {
                 "blue"
             );
         }
+        if (frm.doc.run_type === "Bonus") {
+            frm.set_intro(
+                __("Bonus uses the same included earnings as 13th month. Bonus % is a percent of one month of that base. 100 matches 13th month. Recompute does not rerun attendance."),
+                "blue"
+            );
+        }
         if (frm.doc.docstatus === 0) {
             frm.page.add_menu_item(__('Recompute Payroll'), function() {
                 frappe.confirm(__('Are you sure you want to recompute this payroll voucher?'),

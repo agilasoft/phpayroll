@@ -32,6 +32,8 @@ CANONICAL_PAYROLL_DOCTYPES = (
 PAYROLL_VOUCHER_COLUMNS = (
 	"run_type",
 	"thirteenth_month_pay",
+	"bonus_pay",
+	"bonus_percent",
 	"total_night_diff_pay",
 )
 

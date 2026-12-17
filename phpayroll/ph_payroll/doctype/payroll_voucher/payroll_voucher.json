@@ -13,6 +13,7 @@
   "book",
   "branch",
   "run_type",
+  "bonus_percent",
   "column_break_4",
   "basic_hours",
   "hourly_rate",
@@ -27,6 +28,7 @@
   "total_night_diff_pay",
   "total_incentive",
   "thirteenth_month_pay",
+  "bonus_pay",
   "taxable_income",
   "column_break_14",
   "deductions_column",
@@ -106,8 +108,17 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Run Type",
-   "options": "Regular\n13th Month\nSpecial\nReview",
+   "options": "Regular\n13th Month\nBonus\nSpecial\nReview",
    "reqd": 1
+  },
+  {
+   "depends_on": "eval:doc.run_type=='Bonus'",
+   "description": "Percent of one month of included earnings, using the same base as 13th month. 100 pays the same amount as 13th month. 50 pays half.",
+   "fieldname": "bonus_percent",
+   "fieldtype": "Float",
+   "label": "Bonus %",
+   "mandatory_depends_on": "eval:doc.run_type=='Bonus'",
+   "precision": "4"
   },
   {
    "fieldname": "column_break_4",
@@ -187,6 +198,15 @@
    "fieldtype": "Currency",
    "in_list_view": 1,
    "label": "13th Month Pay",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.run_type=='Bonus'",
+   "description": "Bonus for this run. One month of included earnings multiplied by Bonus %.",
+   "fieldname": "bonus_pay",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Bonus Pay",
    "read_only": 1
   },
   {
@@ -332,7 +352,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2025-10-04 23:10:31.791584",
+ "modified": "2026-12-16 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "PH Payroll",
  "name": "Payroll Voucher",
