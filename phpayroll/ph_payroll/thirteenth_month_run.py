@@ -639,12 +639,16 @@ def _exemption_ceiling():
 
 
 def _tax_enabled():
+	# HRMS ships its own Payroll Settings. get_single_value throws
+	# "Field income_tax_enabled does not exist" when that DocType won the sync.
 	if not frappe.db.exists("DocType", "Payroll Settings"):
 		return False
-	if not cint(frappe.db.get_single_value("Payroll Settings", "income_tax_enabled")):
+	from phpayroll.ph_payroll.doctype.payroll_settings.payroll_settings import get_withholding_config
+
+	config = get_withholding_config()
+	if not cint(config.get("enabled")):
 		return False
-	method = frappe.db.get_single_value("Payroll Settings", "withholding_method") or ""
-	return method != "Manual_Only"
+	return (config.get("method") or "") != "Manual_Only"
 
 
 def _tax_brackets_for_employee(employee):

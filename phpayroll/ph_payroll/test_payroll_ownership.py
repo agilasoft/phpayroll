@@ -434,6 +434,21 @@ class TestSafetyDecisions(unittest.TestCase):
 		self.assertIn("FOR UPDATE", source)
 		self.assertIn("get_user_permissions(frappe.session.user)", source)
 		self.assertNotIn("get_user_permissions()", source)
+		tax = source.split("def _tax_enabled", 1)[1].split("def _tax_brackets_for_employee", 1)[0]
+		self.assertIn("get_withholding_config", tax)
+		self.assertNotIn("get_single_value(", tax)
+		settings = Path(__file__).resolve().parents[1].joinpath(
+			"ph_payroll", "doctype", "payroll_settings", "payroll_settings.py"
+		).read_text()
+		defaults = settings.split("def get_defaults_for_13th_month", 1)[1]
+		self.assertIn('getattr(doc, "enable_13th_month"', defaults)
+		self.assertIn('getattr(doc, "include_special_in_13th_month_base"', defaults)
+		self.assertNotIn("doc.enable_13th_month", defaults)
+		withholding = settings.split("def get_withholding_config", 1)[1].split(
+			"def get_defaults_for_13th_month", 1
+		)[0]
+		self.assertIn('getattr(doc, "income_tax_enabled"', withholding)
+		self.assertNotIn("get_single_value(", withholding)
 		bonus = Path(__file__).resolve().parents[1].joinpath("ph_payroll", "bonus_run.py").read_text()
 		bonus_preview = bonus.split("def preview_bonus", 1)[1].split("def generate_bonus", 1)[0]
 		for token in (".insert(", ".save(", "UPDATE ", "DELETE "):
