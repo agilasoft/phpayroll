@@ -669,7 +669,8 @@ def _require_voucher_permission(ptype):
 
 
 def _restricted_branches():
-	permissions = frappe.permissions.get_user_permissions().get("Branch") or []
+	# Frappe 16 requires the user. Older releases accepted a default of the session user.
+	permissions = frappe.permissions.get_user_permissions(frappe.session.user).get("Branch") or []
 	if not permissions:
 		return None
 	return {row.get("doc") for row in permissions if row.get("doc")}

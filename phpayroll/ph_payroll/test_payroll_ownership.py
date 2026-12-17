@@ -432,6 +432,8 @@ class TestSafetyDecisions(unittest.TestCase):
 		self.assertIn("frappe.db.rollback(save_point=savepoint)", generate)
 		self.assertIn('"ph_13th_batch"', source)
 		self.assertIn("FOR UPDATE", source)
+		self.assertIn("get_user_permissions(frappe.session.user)", source)
+		self.assertNotIn("get_user_permissions()", source)
 		bonus = Path(__file__).resolve().parents[1].joinpath("ph_payroll", "bonus_run.py").read_text()
 		bonus_preview = bonus.split("def preview_bonus", 1)[1].split("def generate_bonus", 1)[0]
 		for token in (".insert(", ".save(", "UPDATE ", "DELETE "):
